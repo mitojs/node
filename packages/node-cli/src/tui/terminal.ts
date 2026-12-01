@@ -57,8 +57,10 @@ export function createTerminalOutput(target: NodeJS.WriteStream) {
 		let output = ''
 		for (let row = 0; row < Math.min(rows, Math.max(previous.length, next.length)); row++) {
 			if (geometry === nextGeometry && next[row] === previous[row]) continue
-			// 先覆盖新内容，再擦除尾部；静态边框和未变化行不参与重绘。
-			output += `${csi}${row + 1};1H${reset}${next[row] ?? ''}${reset}${csi}K`
+			const line = next[row] ?? ''
+			// 恰好填满 columns 列时 VT100 光标停在末列（pending wrap），此时再发 CSI K 会擦掉最后一列边框字符。
+			const clearTail = stringWidth(line) < columns ? `${csi}K` : ''
+			output += `${csi}${row + 1};1H${reset}${line}${reset}${clearTail}`
 		}
 		// 缩小窗口后，旧面板可能占据新的光标保留行；只在尺寸改变时清理这一行。
 		if (geometry && geometry !== nextGeometry) output += `${csi}${rows + 1};1H${reset}${csi}K`

@@ -86,4 +86,41 @@ describe('built CLI machine contract', () => {
 		expect(result.stdout).toBe('')
 		expect(result.stderr).toContain('--pid must be a positive integer')
 	})
+	it('exposes --version and lists local Node.js processes via ps --json', () => {
+		const version = command(['--version'])
+		expect(version.status).toBe(0)
+		expect(version.stdout.trim()).toMatch(/^\d+\.\d+\.\d+/)
+
+		const ps = command(['ps', '--json'])
+		expect(ps.status).toBe(0)
+		const parsed = JSON.parse(ps.stdout)
+		expect(parsed.success).toBe(true)
+		expect(Array.isArray(parsed.data.processes)).toBe(true)
+		expect(parsed.data.processes.some((p: { pid: number }) => p.pid === target.pid)).toBe(true)
+	})
+	it('streams valid NDJSON samples via watch --json --count 2 and removes conflicting -d on report/heapsnapshot', () => {
+		const watched = command([
+			'watch',
+			'--pid',
+			String(target.pid),
+			'--port',
+			String(port),
+			'--interval',
+			'200',
+			'--count',
+			'2',
+			'--json',
+		])
+		expect(watched.status).toBe(0)
+		const lines = watched.stdout.trim().split('\n')
+		expect(lines).toHaveLength(2)
+		const first = JSON.parse(lines[0])
+		expect(first.pid).toBe(target.pid)
+		expect(typeof first.rss).toBe('number')
+
+		// report 与 heapsnapshot 仅保留 --dir，去掉冲突的 -d 短参
+		const badShortFlag = command(['report', '--pid', String(target.pid), '-d', '/tmp', '--json'])
+		expect(badShortFlag.status).toBe(2)
+		expect(JSON.parse(badShortFlag.stdout)).toMatchObject({ success: false, errorCode: 'INVALID_ARGUMENT' })
+	})
 })

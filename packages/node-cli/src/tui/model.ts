@@ -8,6 +8,13 @@ export interface RecentError {
 	message: string
 }
 
+export interface HeapSpaceItem {
+	space_name: string
+	space_size: number
+	space_used_size: number
+	space_available_size?: number
+}
+
 export interface DashboardSample {
 	at: number
 	cpuAt?: number
@@ -19,9 +26,12 @@ export interface DashboardSample {
 	cpuStale?: boolean
 	memoryStale?: boolean
 	cpu: number | null
+	cpuUser?: number | null
 	rss: number | null
 	heapUsed: number | null
 	heapTotal: number | null
+	heapSpaces?: HeapSpaceItem[]
+	eventLoopP99?: number | null
 	errors: number | null
 	recentErrors?: RecentError[]
 	timers: number | null
@@ -36,15 +46,28 @@ export interface DashboardSample {
 	errorsDropped?: number
 	timersDropped?: number
 	failure?: string
+	/** 标识 Agent 时序回填生成的单指标历史点，避免在另一指标曲线上制造虚假断线。 */
+	seriesOnly?: 'cpu' | 'memory'
 }
 
 // 与 Agent 的快照契约保持结构兼容，视图不依赖 HTTP 或 Inspector 的实现。
 export interface AgentObservation {
-	metrics: { errors?: unknown[]; timers?: unknown[] } | null
+	metrics: {
+		cpu?: { load?: number; useLoad?: number } | null
+		memory?: {
+			heapInfo?: unknown
+			heapSpaces?: HeapSpaceItem[]
+			memory?: { rss?: number; heapUsed?: number; heapTotal?: number }
+		} | null
+		errors?: unknown[]
+		timers?: unknown[]
+		event_loop?: { p50?: number; p95?: number; p99?: number; max?: number } | null
+	} | null
 	registeredSubjects: string[]
 	updatedAt?: Record<string, number>
 	intervals?: Record<string, number>
 	truncated?: Record<string, unknown>
+	counts?: { errors: number; timers: number }
 }
 
 export interface Action {
@@ -63,7 +86,7 @@ export const actions: Action[] = [
 		command: 'diagnose',
 		label: '组合诊断',
 		purpose: '采集 CPU、内存和定时器证据，生成可追溯报告',
-		defaults: { duration: '3000', dir: '.', timeout: '30000' },
+		defaults: { scenario: 'all', duration: '3000', dir: '.', timeout: '30000' },
 	},
 	{
 		id: 'cpuprofile',
@@ -142,6 +165,7 @@ export const actions: Action[] = [
 ]
 
 export const fieldLabels: Record<string, string> = {
+	scenario: '诊断场景',
 	duration: '采集时长 (ms)',
 	dir: '输出目录',
 	timeout: '总超时 (ms)',
@@ -149,6 +173,10 @@ export const fieldLabels: Record<string, string> = {
 	file: 'JS 文件路径',
 	id: '记录 ID（空为列表）',
 	compare: '记录 ID1,ID2',
+}
+
+export const enumFields: Record<string, string[]> = {
+	scenario: ['all', 'cpu', 'memory', 'timers'],
 }
 
 function numberOrNull(value: unknown): number | null {
@@ -218,10 +246,22 @@ export function buildSample(
 		cpuStale: !cpu.success || cpuMeta.stale,
 		memoryStale: !memory.success || memoryMeta.stale,
 		cpu: numberOrNull(cpuData.cpuPercent),
+		cpuUser: numberOrNull(cpuData.cpuUserPercent ?? info?.metrics?.cpu?.useLoad),
 		rss: numberOrNull(memoryData.rss),
 		heapUsed: numberOrNull(memoryData.heapUsed),
 		heapTotal: numberOrNull(memoryData.heapTotal),
-		errors: Array.isArray(info?.metrics?.errors) ? info.metrics.errors.length : null,
+		heapSpaces: Array.isArray(memoryData.heapSpaces)
+			? (memoryData.heapSpaces as HeapSpaceItem[])
+			: Array.isArray(info?.metrics?.memory?.heapSpaces)
+				? info.metrics.memory.heapSpaces
+				: undefined,
+		eventLoopP99: numberOrNull(info?.metrics?.event_loop?.p99),
+		errors:
+			typeof info?.counts?.errors === 'number'
+				? info.counts.errors
+				: Array.isArray(info?.metrics?.errors)
+					? info.metrics.errors.length
+					: null,
 		recentErrors: Array.isArray(info?.metrics?.errors)
 			? info.metrics.errors
 					.slice(-5)
@@ -235,7 +275,12 @@ export function buildSample(
 						}
 					})
 			: [],
-		timers: Array.isArray(info?.metrics?.timers) ? info.metrics.timers.length : null,
+		timers:
+			typeof info?.counts?.timers === 'number'
+				? info.counts.timers
+				: Array.isArray(info?.metrics?.timers)
+					? info.metrics.timers.length
+					: null,
 		source: sources.join('+') || '暂无数据',
 		sdk: Boolean(info?.registeredSubjects.length),
 		agent: Boolean(info),
@@ -257,9 +302,14 @@ export function buildSample(
 	}
 }
 
-export function appendSample(history: DashboardSample[], next: DashboardSample): DashboardSample[] {
+export function appendSample(
+	history: DashboardSample[],
+	next: DashboardSample,
+	windowMs = 60000,
+	maxSamples = 600
+): DashboardSample[] {
 	// 仅保存真实采样；时间回拨时丢弃未来样本，防止图表假装时间仍然单调。
-	const withinWindow = history.filter((sample) => sample.at <= next.at && sample.at > next.at - 60000)
+	const withinWindow = history.filter((sample) => sample.at <= next.at && sample.at > next.at - windowMs)
 	const previous = withinWindow.at(-1)
 	// HTTP 查询不等于新采样；相同 SDK 时间戳只更新当前状态，不能制造连续高 CPU 证据。
 	if (
@@ -271,38 +321,112 @@ export function appendSample(history: DashboardSample[], next: DashboardSample):
 	) {
 		return [...withinWindow.slice(0, -1), next]
 	}
-	// 最小刷新间隔为 100ms，600 个真实样本仍能覆盖完整一分钟且保持内存有界。
-	return [...withinWindow, next].slice(-600)
+	return [...withinWindow, next].slice(-maxSamples)
 }
 
-export function chartValues(
+export interface AgentSeriesPayload {
+	intervals?: Record<string, number>
+	cpu: Array<{ at: number; load: number; use_load: number }>
+	memory: Array<{ at: number; rss: number; heap_used: number; heap_total: number }>
+	event_loop?: Array<{ at: number; p99: number }>
+}
+
+/** 将 Agent 环形缓冲中的历史时序点与本地采样按原始时间戳融合去重，供 1m/5m/15m 秒现与无断层恢复。 */
+export function mergeSeriesSamples(
 	history: DashboardSample[],
-	metric: 'cpu' | 'rss',
+	series: AgentSeriesPayload,
 	now: number,
-	width: number
-): (number | null)[] {
-	const size = Math.max(1, Math.min(60, Math.floor(width)))
-	const bins: (number | null)[] = Array.from({ length: size }, () => null)
-	const span = 60000
-	const binTimes = Array.from({ length: size }, () => -Infinity)
-	for (const sample of history) {
-		const sampledAt = metric === 'cpu' ? sample.cpuAt : sample.memoryAt
-		const at = sampledAt ?? sample.at
-		if (at <= now - span || at > now) continue
-		const index = size - 1 - Math.floor(((now - at) / span) * size)
-		if (index >= 0 && at >= binTimes[index]) {
-			bins[index] = sample.stale && sampledAt === undefined ? null : sample[metric]
-			binTimes[index] = at
+	windowMs = 900_000,
+	maxSamples = 1800
+): DashboardSample[] {
+	const cpuInterval = series.intervals?.CPU ?? 5000
+	const memInterval = series.intervals?.Memory ?? 5000
+	const byTime = new Map<number, DashboardSample>()
+	for (const item of history) {
+		if (item.at <= now && item.at >= now - windowMs) byTime.set(item.at, item)
+	}
+	for (const point of series.cpu) {
+		if (!Number.isFinite(point.at) || point.at > now || point.at < now - windowMs) continue
+		const existing = byTime.get(point.at)
+		if (existing) {
+			byTime.set(point.at, {
+				...existing,
+				cpu: point.load,
+				cpuUser: point.use_load,
+				cpuAt: point.at,
+				cpuSource: 'agent',
+				cpuIntervalMs: cpuInterval,
+				cpuStale: false,
+				seriesOnly: existing.seriesOnly === 'memory' ? undefined : existing.seriesOnly,
+			})
+		} else {
+			byTime.set(point.at, {
+				at: point.at,
+				cpuAt: point.at,
+				cpuIntervalMs: cpuInterval,
+				cpuSource: 'agent',
+				cpuStale: false,
+				cpu: point.load,
+				cpuUser: point.use_load,
+				rss: null,
+				heapUsed: null,
+				heapTotal: null,
+				errors: null,
+				timers: null,
+				source: 'agent',
+				sdk: true,
+				agent: true,
+				ageMs: 0,
+				stale: false,
+				seriesOnly: 'cpu',
+			})
 		}
 	}
-	return bins
-}
-
-export function chart(history: DashboardSample[], metric: 'cpu' | 'rss', now: number, width: number): string {
-	const bins = chartValues(history, metric, now, width)
-	const maximum = Math.max(metric === 'cpu' ? 100 : 1, ...bins.filter((value): value is number => value !== null))
-	const blocks = '▁▂▃▄▅▆▇█'
-	return bins.map((value) => (value === null ? '·' : blocks[Math.min(7, Math.floor((value / maximum) * 7))])).join('')
+	for (const point of series.memory) {
+		if (!Number.isFinite(point.at) || point.at > now || point.at < now - windowMs) continue
+		const existing = byTime.get(point.at)
+		if (existing) {
+			byTime.set(point.at, {
+				...existing,
+				rss: point.rss,
+				heapUsed: point.heap_used,
+				heapTotal: point.heap_total,
+				memoryAt: point.at,
+				memorySource: 'agent',
+				memoryIntervalMs: memInterval,
+				memoryStale: false,
+				seriesOnly: existing.seriesOnly === 'cpu' ? undefined : existing.seriesOnly,
+			})
+		} else {
+			byTime.set(point.at, {
+				at: point.at,
+				memoryAt: point.at,
+				memoryIntervalMs: memInterval,
+				memorySource: 'agent',
+				memoryStale: false,
+				cpu: null,
+				rss: point.rss,
+				heapUsed: point.heap_used,
+				heapTotal: point.heap_total,
+				errors: null,
+				timers: null,
+				source: 'agent',
+				sdk: true,
+				agent: true,
+				ageMs: 0,
+				stale: false,
+				seriesOnly: 'memory',
+			})
+		}
+	}
+	for (const point of series.event_loop ?? []) {
+		if (!Number.isFinite(point.at) || point.at > now || point.at < now - windowMs) continue
+		const existing = byTime.get(point.at)
+		if (existing) {
+			byTime.set(point.at, { ...existing, eventLoopP99: point.p99 })
+		}
+	}
+	return [...byTime.values()].sort((a, b) => a.at - b.at).slice(-maxSamples)
 }
 
 export function isExpired(sample: DashboardSample, now: number) {
@@ -365,6 +489,11 @@ export function validateParameters(
 		if (!Number.isSafeInteger(duration) || duration <= 0) return { error: '采集时长必须为正整数毫秒' }
 		if (duration >= timeout) return { error: '总超时必须大于采集时长，预留连接与保存时间' }
 		options.duration = duration
+	}
+	if ('scenario' in values) {
+		const scenario = values.scenario.trim()
+		if (!enumFields.scenario.includes(scenario)) return { error: '诊断场景必须为 all、cpu、memory 或 timers' }
+		options.scenario = scenario
 	}
 	if (command === 'run-code') {
 		if (values.code?.trim() && values.file?.trim()) return { error: '不能同时提供代码和文件路径' }
@@ -449,4 +578,47 @@ export function wrapLines(lines: string[], width: number): string[] {
 		parts.push(current)
 		return parts
 	})
+}
+
+/** 优先保留产物文件名与父级目录，避免窄屏尾部截断导致看不出文件类型。 */
+export function shortenPath(filePath: string, maxWidth: number): string {
+	if (maxWidth <= 0) return ''
+	if (stringWidth(filePath) <= maxWidth) return filePath
+	const segments = filePath.split(/[\\/]/).filter(Boolean)
+	const tail = segments.length >= 2 ? `…/${segments.slice(-2).join('/')}` : `…/${segments.at(-1) ?? filePath}`
+	if (stringWidth(tail) <= maxWidth) return tail
+	const nameOnly = `…/${segments.at(-1) ?? filePath}`
+	if (stringWidth(nameOnly) <= maxWidth) return nameOnly
+	return clip(filePath, maxWidth)
+}
+
+export interface TimerGroup {
+	name: string
+	stack: string
+	count: number
+	share: number
+}
+
+/** 将活跃定时器按类型和创建堆栈聚合并按数量降序排列，便于直接定位泄漏源头。 */
+export function groupTimers(timers: Array<{ name?: string; stack?: string; destroyed?: boolean }>): TimerGroup[] {
+	const active = timers.filter((item) => !item.destroyed)
+	if (!active.length) return []
+	const map = new Map<string, { name: string; stack: string; count: number }>()
+	for (const timer of active) {
+		const name = timer.name || 'unknown'
+		const stack = timer.stack || '未记录创建堆栈'
+		const key = `${name}\u0000${stack}`
+		const existing = map.get(key)
+		if (existing) existing.count++
+		else map.set(key, { name, stack, count: 1 })
+	}
+	const total = active.length
+	return [...map.values()]
+		.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+		.map((item) => ({ ...item, share: (item.count / total) * 100 }))
+}
+
+/** 生成标准终端 OSC 52 剪贴板写入序列，支持跨本地与 SSH 终端复制绝对路径。 */
+export function osc52CopySequence(text: string): string {
+	return `\u001b]52;c;${Buffer.from(text, 'utf8').toString('base64')}\u0007`
 }

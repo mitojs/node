@@ -44,7 +44,7 @@ describe.skipIf(process.platform === 'win32' || python.status !== 0)('real termi
 	it('samples the newly selected process after leaving the preselected demo PID', () => {
 		expect(result.switchedToInspector).toBe(true)
 	})
-	it('selects right-side tasks with arrows and then moves through parameter fields in the real terminal', () => {
+	it('opens the Observatory command palette with :, selects tasks with arrows, and moves through parameter fields in the real terminal', () => {
 		expect(result.keyboardTasks).toBe(true)
 	})
 	it.each([

@@ -70,17 +70,63 @@ describe('createOutputFormatter', () => {
 			expect(consoleLogSpy).toHaveBeenCalledWith('Report saved to /tmp/report.json')
 		})
 
-		it('should log object data as pretty-printed JSON', () => {
+		it('should format memory metrics with human MiB units in human mode', () => {
 			const formatter = createOutputFormatter(false)
-			const data = { success: true, command: 'memory', data: { rss: 50000000, heapTotal: 20000000 } }
+			const data = {
+				success: true,
+				command: 'memory',
+				data: { source: 'agent', memory: { rss: 52_428_800, heapUsed: 10_485_760, heapTotal: 20_971_520 } },
+			}
 
 			formatter(data)
 
 			expect(consoleLogSpy).toHaveBeenCalledTimes(1)
 			const output = consoleLogSpy.mock.calls[0][0]
-			// 验证是带缩进的 JSON
-			expect(output).toContain('"rss": 50000000')
-			expect(output).toContain('    ')
+			expect(output).toContain('50.0 MiB')
+			expect(output).toContain('10.0 MiB')
+			expect(output).toContain('20.0 MiB')
+		})
+
+		it('should format ps table and diagnose hotspots cleanly in human mode', () => {
+			const formatter = createOutputFormatter('table')
+			formatter({
+				success: true,
+				command: 'ps',
+				data: {
+					agentAvailable: true,
+					processes: [
+						{
+							pid: 1234,
+							sdkRegistered: true,
+							cpuPercent: 12.3,
+							rss: 104_857_600,
+							stime: '10:00',
+							command: 'node app.js',
+						},
+					],
+				},
+			})
+			expect(consoleLogSpy.mock.calls[0][0]).toContain('1234')
+			expect(consoleLogSpy.mock.calls[0][0]).toContain('SDK')
+			expect(consoleLogSpy.mock.calls[0][0]).toContain('100.0 MiB')
+
+			formatter({
+				success: true,
+				command: 'diagnose',
+				data: {
+					source: 'inspector+agent',
+					observations: [{ kind: 'cpu', severity: 'info', summary: 'hotFn 占用最高', suggestion: '检查循环' }],
+					cpu: {
+						profileFilename: '/tmp/a.cpuprofile',
+						hotspots: [{ functionName: 'hotFn', percent: 55.2, selfTimeMs: 320, url: 'file:///app/a.js', line: 10 }],
+					},
+					artifacts: ['/tmp/a.cpuprofile'],
+				},
+			})
+			const diagOut = consoleLogSpy.mock.calls[1][0]
+			expect(diagOut).toContain('hotFn')
+			expect(diagOut).toContain('55.2%')
+			expect(diagOut).toContain('Chrome DevTools')
 		})
 
 		it('should not output anything when success is true but data is undefined', () => {

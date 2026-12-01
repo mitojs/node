@@ -81,4 +81,92 @@ describe('Agent HTTP client', () => {
 	it('returns null for metrics when the Agent is unavailable', async () => {
 		expect(await new AgentClient(await unusedPort()).getMetrics(12345)).toBeNull()
 	})
+
+	it('caches verified /info identity across consecutive checks and supports summary, series and processes endpoints', async () => {
+		let infoCalls = 0
+		const seenUrls: string[] = []
+		const server = createServer((req, res) => {
+			seenUrls.push(req.url ?? '')
+			res.setHeader('content-type', 'application/json')
+			if (req.url === '/info') {
+				infoCalls++
+				res.end(JSON.stringify(identity))
+				return
+			}
+			if (req.url === '/processes') {
+				res.end(
+					JSON.stringify({
+						success: true,
+						processes: [
+							{
+								pid: 123,
+								registered_subjects: ['CPU', 'Memory'],
+								intervals: { CPU: 1000, Memory: 1000 },
+								updated_at: { CPU: 1700000000000 },
+								latest_heartbeat_time: 1700000000,
+								latest: { cpu_load: 15.5, rss: 42_000_000, error_count: 0, timer_count: 2 },
+							},
+						],
+					})
+				)
+				return
+			}
+			if (req.url === '/metrics/123?summary=true') {
+				res.end(
+					JSON.stringify({
+						success: true,
+						data: { ...snapshot, timers: [] },
+						registered_subjects: ['CPU', 'Memory', 'Timeout'],
+						updated_at: { CPU: 1700000000000, Memory: 1700000000000 },
+						intervals: { CPU: 1000, Memory: 1000 },
+						truncated: { errors: 0, timers: 0 },
+						counts: { errors: 3, timers: 42 },
+					})
+				)
+				return
+			}
+			if (req.url?.startsWith('/metrics/123/series')) {
+				res.end(
+					JSON.stringify({
+						success: true,
+						pid: 123,
+						server_time_ms: 1700000005000,
+						registered_subjects: ['CPU', 'Memory'],
+						updated_at: { CPU: 1700000004000 },
+						intervals: { CPU: 1000, Memory: 1000 },
+						cpu: [{ at: 1700000004000, load: 25.5, use_load: 20.0 }],
+						memory: [{ at: 1700000004000, rss: 50000000, heap_used: 15000000, heap_total: 20000000 }],
+						event_loop: [],
+					})
+				)
+				return
+			}
+			res.statusCode = 404
+			res.end(JSON.stringify({ success: false }))
+		})
+		await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+		servers.push(server)
+		const port = (server.address() as { port: number }).port
+		const client = new AgentClient(port)
+
+		expect(await client.isAvailable()).toBe(true)
+		expect(await client.isAvailable()).toBe(true)
+		expect(infoCalls).toBe(1)
+
+		const processes = await client.listProcesses()
+		expect(processes).toHaveLength(1)
+		expect(processes?.[0].pid).toBe(123)
+
+		const summary = await client.getProcessInfo(123, { summary: true })
+		expect(summary?.counts).toEqual({ errors: 3, timers: 42 })
+		expect(seenUrls).toContain('/metrics/123?summary=true')
+
+		const series = await client.getSeries(123, { windowMs: 60000, since: 1700000000000 })
+		expect(series?.cpu).toHaveLength(1)
+		expect(series?.cpu[0].use_load).toBe(20.0)
+		expect(seenUrls).toContain('/metrics/123/series?window_ms=60000&since=1700000000000')
+
+		// 老版 Agent 不支持 /series 时返回 404，应平稳降级返回 null
+		expect(await client.getSeries(999)).toBeNull()
+	})
 })

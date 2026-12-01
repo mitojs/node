@@ -79,12 +79,34 @@ describe('guided terminal rendering', () => {
 		expect(screen.split('\n').length).toBeLessThan(rows)
 		for (const line of screen.split('\n')) expect(stringWidth(line)).toBeLessThanOrEqual(columns)
 	})
-	it.each(['cpu', 'memory'] as const)('keeps multiple metric charts visible on the %s tab', (workspaceTab) => {
-		const ui = render(<TuiView state={state({ workspaceTab })} columns={80} rows={24} now={10000} noColor />)
-		const screen = ui.lastFrame() ?? ''
-		expect(screen).toContain('内存 RSS (MiB)')
-		expect(screen).toContain(workspaceTab === 'cpu' ? 'CPU 使用率 (%)' : 'Heap 已用 (MiB)')
-		expect(screen).not.toContain('•')
+	it('renders a full-width Total/User CPU chart on the cpu tab and paired RSS/Heap charts with V8 spaces on the memory tab', () => {
+		const cpuUi = render(<TuiView state={state({ workspaceTab: 'cpu' })} columns={80} rows={24} now={10000} noColor />)
+		const cpuScreen = cpuUi.lastFrame() ?? ''
+		expect(cpuScreen).toContain('CPU 使用率 (%) · Total(青) / User(蓝)')
+		expect(cpuScreen).toContain('125.0│')
+		expect(cpuScreen).not.toContain('•')
+
+		const memSample = {
+			...state().samples[0],
+			heapSpaces: [
+				{ space_name: 'old_space', space_size: 30 * 1024 * 1024, space_used_size: 18 * 1024 * 1024 },
+				{ space_name: 'new_space', space_size: 8 * 1024 * 1024, space_used_size: 4 * 1024 * 1024 },
+			],
+		}
+		const memUi = render(
+			<TuiView
+				state={state({ workspaceTab: 'memory', samples: [memSample] })}
+				columns={120}
+				rows={36}
+				now={10000}
+				noColor
+			/>
+		)
+		const memScreen = memUi.lastFrame() ?? ''
+		expect(memScreen).toContain('内存 RSS (MiB)')
+		expect(memScreen).toContain('Heap 已用 (MiB)')
+		expect(memScreen).toContain('V8 堆空间分布')
+		expect(memScreen).toContain('old')
 	})
 	it('keeps both time axes visible with collection warnings in the minimum terminal size', () => {
 		const current = state()
@@ -119,10 +141,45 @@ describe('guided terminal rendering', () => {
 		const ui = render(<TuiView state={state({ samples })} columns={160} rows={40} now={2000} noColor />)
 		const lines = (ui.lastFrame() ?? '').split('\n')
 		const title = lines.findIndex((line) => line.includes('CPU 使用率 (%)'))
-		for (const line of lines.slice(title + 2, title + 10)) expect(line.match(/\d+\.\d+│/g)).toHaveLength(2)
+		const axisRow = lines[title + 2]
+		const leftAxisCol = axisRow.indexOf('│', 1)
+		const rightAxisCol = axisRow.indexOf('│', leftAxisCol + 1)
+		expect(leftAxisCol).toBeGreaterThan(1)
+		expect(rightAxisCol).toBeGreaterThan(leftAxisCol)
+		// 每个绘图行的左右纵轴必须保持完全列对齐，不会因微小内存小数位而错位
+		for (const line of lines.slice(title + 2, title + 11)) {
+			expect(line.indexOf('│', 1)).toBe(leftAxisCol)
+			expect(line.indexOf('│', leftAxisCol + 1)).toBe(rightAxisCol)
+		}
+	})
+	it('switches time window (T), CPU zoom (Z), chart style (G) and pause state (Space) via keyboard', async () => {
+		const controller = new TuiController({
+			getProcesses: () => [processFixture],
+			getProcessInfo: async () => null,
+			execute: async (command) => ({ success: true, command, data: {} }),
+			pollInterval: 60000,
+		})
+		controllers.push(controller)
+		const ui = render(<InteractiveApp controller={controller} initialPid={101} columns={120} rows={36} noColor />)
+		await flush()
+		ui.stdin.write('t')
+		await flush()
+		expect(controller.getSnapshot().windowMs).toBe(300_000)
+		expect(ui.lastFrame()).toContain('-5m')
+		ui.stdin.write('z')
+		await flush()
+		expect(controller.getSnapshot().scaleMode).toBe('zoom')
+		expect(ui.lastFrame()).toContain('放大')
+		ui.stdin.write('g')
+		await flush()
+		expect(controller.getSnapshot().chartStyle).toBe('box')
+		ui.stdin.write(' ')
+		await flush()
+		expect(controller.getSnapshot().paused).toBe(true)
+		expect(ui.lastFrame()).toContain('[已暂停]')
 	})
 	it.each([120, 80])(
-		'uses arrow keys to choose a task immediately after entering the %s-column dashboard',
+		'opens the Observatory command palette with :, filters tasks, and opens the parameter modal at %s columns',
 		async (columns) => {
 			const controller = new TuiController({
 				getProcesses: () => [processFixture],
@@ -133,24 +190,34 @@ describe('guided terminal rendering', () => {
 			controllers.push(controller)
 			const ui = render(<InteractiveApp controller={controller} initialPid={101} columns={columns} rows={36} noColor />)
 			await flush()
-			expect(controller.getSnapshot()).toMatchObject({ step: 'status', actionIndex: 1 })
+			expect(controller.getSnapshot()).toMatchObject({ step: 'status', actionIndex: 1, paletteOpen: false })
+			// 按 : 呼出居中命令面板，↑↓ 浏览并按 Enter 进入参数模态
+			ui.stdin.write(':')
+			await flush()
+			expect(controller.getSnapshot().paletteOpen).toBe(true)
+			expect(ui.lastFrame()).toContain('命令面板')
 			ui.stdin.write('\u001b[B')
 			await flush()
-			expect(controller.getSnapshot()).toMatchObject({ workspaceArea: 'tasks', actionIndex: 2 })
-			expect(ui.lastFrame()).toContain('› 查看内存详情')
+			expect(controller.getSnapshot().actionIndex).toBe(2)
+			expect(ui.lastFrame()).toContain('▸ 查看内存详情')
 			ui.stdin.write('\u001b[A')
 			await flush()
 			expect(controller.getSnapshot().actionIndex).toBe(1)
-			expect(ui.lastFrame()).toContain('› 采集 CPU Profile')
+			expect(ui.lastFrame()).toContain('▸ 采集 CPU Profile')
 			ui.stdin.write('\r')
 			await flush()
-			expect(controller.getSnapshot()).toMatchObject({ workspaceArea: 'parameters', fields: { duration: '10000' } })
+			expect(controller.getSnapshot()).toMatchObject({
+				paletteOpen: false,
+				step: 'collect',
+				workspaceArea: 'parameters',
+				fields: { duration: '10000' },
+			})
 			ui.stdin.write('\u001b[B')
 			await flush()
 			expect(controller.getSnapshot()).toMatchObject({ actionIndex: 1, fieldIndex: 1 })
 		}
 	)
-	it('keeps result scrolling on arrows but lets the focused task pane choose the next operation', async () => {
+	it('keeps result scrolling on arrows and opens the command palette on : to launch the next operation', async () => {
 		const controller = new TuiController({
 			getProcesses: () => [processFixture],
 			getProcessInfo: async () => null,
@@ -170,15 +237,16 @@ describe('guided terminal rendering', () => {
 		ui.stdin.write('\u001b[B')
 		await flush()
 		expect(controller.getSnapshot()).toMatchObject({ step: 'result', actionIndex: 2, scroll: 1 })
-		ui.stdin.write('\t')
+		ui.stdin.write(':')
 		await flush()
+		expect(controller.getSnapshot().paletteOpen).toBe(true)
 		ui.stdin.write('\u001b[B')
 		await flush()
-		expect(controller.getSnapshot()).toMatchObject({ step: 'collect', workspaceArea: 'tasks', actionIndex: 3 })
-		expect(ui.lastFrame()).toContain('› 查看最近错误')
+		expect(controller.getSnapshot().actionIndex).toBe(3)
+		expect(ui.lastFrame()).toContain('▸ 查看最近错误')
 		ui.stdin.write('\r')
 		await flush()
-		expect(controller.getSnapshot()).toMatchObject({ workspaceArea: 'parameters', actionIndex: 3 })
+		expect(controller.getSnapshot()).toMatchObject({ step: 'collect', workspaceArea: 'parameters', actionIndex: 3 })
 	})
 	it('explains which SDK-only metrics are unavailable while Inspector CPU and memory remain usable', () => {
 		const ui = render(<TuiView state={state()} columns={120} rows={36} now={10000} noColor />)
@@ -197,12 +265,14 @@ describe('guided terminal rendering', () => {
 		expect(screen.split('\n').length).toBeLessThanOrEqual(24)
 		expect(screen).not.toContain('\u001b[')
 	})
-	it('adapts the C two-column workbench to a compact active pane and warns when the viewport is too small', async () => {
+	it('adapts the Observatory KPI strip to a compact bar at 80x24 and warns when the viewport is too small', async () => {
 		const ui = render(<TuiView state={state()} columns={120} rows={36} now={10000} noColor />)
-		expect(ui.lastFrame()).toContain('诊断任务')
+		expect(ui.lastFrame()).toContain('EventLoop p99')
+		expect(ui.lastFrame()).toContain('智能诊断洞察')
 		ui.rerender(<TuiView state={state()} columns={80} rows={24} now={10000} noColor />)
 		await flush()
-		expect(ui.lastFrame()).not.toContain('诊断任务')
+		expect(ui.lastFrame()).not.toContain('智能诊断洞察')
+		expect(ui.lastFrame()).toContain('CPU 使用率 (%)')
 		ui.rerender(<TuiView state={state()} columns={60} rows={16} now={10000} noColor />)
 		await flush()
 		expect(ui.lastFrame()).toContain('终端窗口过小')
@@ -404,7 +474,7 @@ it.each([
 	}
 )
 
-it('renders the selected C workbench with metrics, recent evidence and real artifacts beside editable diagnostic tasks', () => {
+it('renders the Observatory dashboard with 4 KPI cards, full-width twin charts, insights and real artifacts', () => {
 	const ui = render(
 		<TuiView
 			state={state({
@@ -424,19 +494,19 @@ it('renders the selected C workbench with metrics, recent evidence and real arti
 		/>
 	)
 	const screen = ui.lastFrame() ?? ''
-	expect(screen).toContain('诊断工作台')
-	expect(screen).toContain('诊断任务')
-	expect(screen).toContain('进程状态')
-	expect(screen).toContain('最近错误')
-	expect(screen).toContain('最近产物')
+	expect(screen).toContain('OBSERVATORY')
+	expect(screen).toContain('CPU 负载')
+	expect(screen).toContain('内存 RSS / Heap')
+	expect(screen).toContain('EventLoop p99')
+	expect(screen).toContain('智能诊断洞察')
+	expect(screen).toContain('最近错误 & 产物')
 	expect(screen).toContain('/tmp/actual.cpuprofile')
-	expect(screen).toContain('CPU')
-	expect(screen).toContain('内存')
+	expect(screen).toContain('CPU 使用率 (%)')
+	expect(screen).toContain('内存 RSS (MiB)')
 	expect(screen).not.toContain('B 引导模式')
-	expect(screen).not.toContain('定位目标')
 })
 
-it('switches C tabs and keyboard regions while keeping parameter input inside the selected task', async () => {
+it('switches Observatory tabs and opens quick diagnostic shortcuts while isolating parameter input', async () => {
 	const controller = new TuiController({
 		getProcesses: () => [processFixture],
 		getProcessInfo: async () => null,
@@ -451,15 +521,15 @@ it('switches C tabs and keyboard regions while keeping parameter input inside th
 	ui.stdin.write('\u001b[C')
 	await flush()
 	expect(ui.lastFrame()).toContain('[ CPU ]')
-	ui.stdin.write('\t')
+	// 单键 C 直接打开 CPU Profile 参数模态
+	ui.stdin.write('c')
 	await flush()
-	expect(ui.lastFrame()).toContain('诊断任务')
-	ui.stdin.write('\r')
-	await flush()
+	expect(ui.lastFrame()).toContain('参数设置 · 采集 CPU Profile')
 	ui.stdin.write('\u0015')
 	ui.stdin.write('5000')
 	await flush()
 	expect(controller.getSnapshot().fields.duration).toBe('5000')
+	// 输入态右移光标不会触发页签切换
 	ui.stdin.write('\u001b[C')
 	await flush()
 	expect(ui.lastFrame()).toContain('[ CPU ]')
