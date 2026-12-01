@@ -2,7 +2,13 @@
 import { MitoNode } from '../packages/node/dist/index.js'
 
 const sdk = new MitoNode({
-	metrics: { CPU: { interval: 250 }, Memory: { interval: 250 }, JSError: true, Timeout: true },
+	metrics: {
+		CPU: { interval: 250 },
+		Memory: { interval: 250 },
+		EventLoopDelay: { interval: 250 },
+		JSError: true,
+		Timeout: true,
+	},
 })
 await sdk.start()
 const retained = []

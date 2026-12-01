@@ -6,6 +6,7 @@ export enum SubjectNames {
 	JSError = 'JSError',
 	Memory = 'Memory',
 	Timeout = 'Timeout',
+	EventLoopDelay = 'EventLoopDelay',
 	FD = 'FD',
 	HeapSnapshot = 'HeapSnapshot',
 }

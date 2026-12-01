@@ -1,5 +1,5 @@
 import { unwrap, wrap } from '../shared/shimmer'
-import { captureStackFilePath } from '../shared/stack'
+import { captureRawStackTarget, formatRawStackTarget, type TargetObject } from '../shared/stack'
 import { BaseCollector } from './base'
 
 const TIMER_DESTROYED_KEY = '_destroyed'
@@ -9,19 +9,66 @@ type TimeoutTypes = 'setTimeout' | 'setInterval'
 type Timer = NodeJS.Timer & {
 	[TIMER_DESTROYED_KEY]: boolean
 }
-type TimeoutInfo = {
+
+export interface TimeoutCollectorOptions {
+	maxTracked?: number
+	captureStack?: boolean
+	pruneEvery?: number
+}
+
+class TimeoutEntry {
+	private _formatted?: string
+	constructor(
+		readonly timer: Timer,
+		readonly name: TimeoutTypes,
+		private readonly _rawStack: TargetObject | null
+	) {}
+
+	get stack(): string {
+		if (this._formatted !== undefined) return this._formatted
+		this._formatted = this._rawStack ? formatRawStackTarget(this._rawStack) : ''
+		return this._formatted
+	}
+}
+
+export type TimeoutInfo = {
 	name: TimeoutTypes
 	stack: string
 	timer: Timer
 }
 export type TimeoutData = Map<number, TimeoutInfo>
+
 export class TimeoutCollector extends BaseCollector<TimeoutData> {
 	private _timeoutMap: Map<number, TimeoutInfo> = new Map()
 	private _dropped = 0
 	private _active = true
+	private _maxTracked = 1000
+	private _captureStack = true
+	private _pruneEvery = 128
+	private _sinceLastPrune = 0
+
+	constructor(options?: TimeoutCollectorOptions) {
+		super()
+		if (options?.maxTracked && Number.isFinite(options.maxTracked) && options.maxTracked > 0) {
+			this._maxTracked = Math.floor(options.maxTracked)
+		}
+		if (options?.captureStack !== undefined) {
+			this._captureStack = options.captureStack
+		}
+		if (options?.pruneEvery && Number.isFinite(options.pruneEvery) && options.pruneEvery > 0) {
+			this._pruneEvery = Math.floor(options.pruneEvery)
+		}
+	}
 
 	getDroppedCount() {
 		return this._dropped
+	}
+
+	private pruneDestroyed(): void {
+		this._sinceLastPrune = 0
+		for (const [id, info] of this._timeoutMap) {
+			if (info.timer._destroyed) this._timeoutMap.delete(id)
+		}
 	}
 
 	// 劫持 setTimeout 和 setInterval
@@ -30,32 +77,26 @@ export class TimeoutCollector extends BaseCollector<TimeoutData> {
 		const that = this
 		const ownedWrappers: Partial<Record<TimeoutTypes, typeof setTimeout | typeof setInterval>> = {}
 		const wrapFn = (originalSetTimeout: typeof setTimeout | typeof setInterval, name: TimeoutTypes) => {
-			return function (this: any, ...args: any) {
+			const wrapper = function (this: any, ...args: any) {
 				const timer = originalSetTimeout.apply(this, args)
 				if (!that._active) return timer
-				// 定期移除已完成句柄并限制容量，避免监控本身导致长期运行的内存增长。
-				that.get()
-				if (that._timeoutMap.size >= 1000) {
-					that._dropped++
-					return timer
+				// 性能关键路径：仅在达到容量上限或固定步长时惰性清理已销毁句柄，将热路径从 O(N) 降至均摊 O(1)。
+				if (that._timeoutMap.size >= that._maxTracked || ++that._sinceLastPrune >= that._pruneEvery) {
+					that.pruneDestroyed()
+					if (that._timeoutMap.size >= that._maxTracked) {
+						that._dropped++
+						return timer
+					}
 				}
-				// 定位只读取包装函数与创建者两帧，额外帧不会进入结果却增加每次创建的 VM 成本。
-				const readStack = captureStackFilePath(name, 2)
-				const data = {
-					timer: timer as any as Timer,
-					name,
-					get stack() {
-						return readStack()
-					},
-				}
-				that._timeoutMap.set(++id, data)
+				const rawStack = that._captureStack ? captureRawStackTarget(name, 2, wrapper) : null
+				that._timeoutMap.set(++id, new TimeoutEntry(timer as any as Timer, name, rawStack))
 				return timer
 			} as typeof setTimeout
+			return wrapper
 		}
 
 		TIMEOUTS.forEach((name) => {
-			// we have to restore the name of current function we wrapped, because  prepareStackTrace will retrieve it on stacks
-			// name is enumerable that we assign it in the wrap
+			// we have to restore the name of current function we wrapped, because prepareStackTrace will retrieve it on stacks
 			ownedWrappers[name] = wrap(global, name, wrapFn)
 		})
 		return () => {
@@ -68,9 +109,7 @@ export class TimeoutCollector extends BaseCollector<TimeoutData> {
 	}
 
 	public get(): TimeoutData {
-		for (const [id, info] of this._timeoutMap) {
-			if (info.timer._destroyed) this._timeoutMap.delete(id)
-		}
+		this.pruneDestroyed()
 		return this._timeoutMap
 	}
 

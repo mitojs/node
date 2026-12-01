@@ -5,7 +5,7 @@ import type { TimeoutCollector } from './collector/timeout'
 import { DEFAULT_MITO_NODE_OPTION, initConfig, initOption, preCheck, SyncToAgent } from './init'
 import { AgentRequestError, heartbeatToAgent, requestToAgent, unregisterProcessFromAgent } from './request'
 import { logger, MITO_NODE, SubjectNames } from './shared'
-import { CPUSubject, JSErrorSubject, MemorySubject, TimeoutSubject } from './subjects'
+import { CPUSubject, EventLoopDelaySubject, JSErrorSubject, MemorySubject, TimeoutSubject } from './subjects'
 import type { BaseMonitoringSubject } from './subjects/base'
 import type { MitoNodeOption } from './types'
 
@@ -80,12 +80,15 @@ export class MitoNode {
 			[SubjectNames.Memory]: MemorySubject,
 			[SubjectNames.JSError]: JSErrorSubject,
 			[SubjectNames.Timeout]: TimeoutSubject,
+			[SubjectNames.EventLoopDelay]: EventLoopDelaySubject,
 		}
 		const { subjects, intervals } = this.registration()
 		for (const name of subjects) {
-			const Subject = constructors[name as SubjectNames]
+			const Subject = constructors[name as keyof typeof constructors]
 			if (!Subject) continue
-			const subject = new Subject({ interval: intervals[name] })
+			const metricCfg = this._options.metrics?.[name as keyof NonNullable<MitoNodeOption['metrics']>]
+			const extraOpts = typeof metricCfg === 'object' ? metricCfg : {}
+			const subject = new Subject({ ...extraOpts, interval: intervals[name] })
 			this._subjects.push(subject)
 			this._subscriptions.push(
 				subject.subscribe((data: any) => {

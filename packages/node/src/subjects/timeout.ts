@@ -1,5 +1,5 @@
 import type { BaseCollector } from '../collector/base'
-import { TimeoutCollector, type TimeoutData } from '../collector/timeout'
+import { TimeoutCollector, type TimeoutCollectorOptions } from '../collector/timeout'
 import { SubjectNames } from '../shared'
 import { BaseMonitoringSubject } from './base'
 
@@ -11,9 +11,21 @@ export type SerializedTimeoutData = Array<{
 }>
 
 export class TimeoutSubject extends BaseMonitoringSubject<SerializedTimeoutData> {
+	private readonly _collectorOptions?: TimeoutCollectorOptions
+
+	constructor(options?: { interval?: number } & TimeoutCollectorOptions) {
+		super({ interval: options?.interval || 5000 })
+		this._collectorOptions = options
+		// BaseMonitoringSubject 构造函数先于子类字段赋值调用 createCollector，因此此处应用自定义配置。
+		if (options && this.collector instanceof TimeoutCollector) {
+			this.collector.destroy()
+			this.collector = new TimeoutCollector(options) as unknown as BaseCollector<SerializedTimeoutData>
+		}
+	}
+
 	protected createCollector(): BaseCollector<SerializedTimeoutData> {
 		// TimeoutCollector 的 listen() 会在 BaseCollector 构造函数中自动调用，劫持 setTimeout/setInterval
-		return new TimeoutCollector() as unknown as BaseCollector<SerializedTimeoutData>
+		return new TimeoutCollector(this._collectorOptions) as unknown as BaseCollector<SerializedTimeoutData>
 	}
 
 	getSubjectName() {

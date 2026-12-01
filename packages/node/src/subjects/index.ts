@@ -1,4 +1,5 @@
 export * from './cpu'
+export * from './event-loop'
 export * from './js-error'
 export * from './memory'
 export * from './timeout'

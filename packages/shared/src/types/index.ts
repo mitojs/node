@@ -1,1 +1,1 @@
-export type { CPUData, HeapSnapshotResult, MemoryData } from './metrics'
+export type { CPUData, EventLoopDelayData, HeapSnapshotResult, MemoryData } from './metrics'

@@ -8,13 +8,14 @@ describe('constants', () => {
 			expect(SubjectNames.JSError).toBe('JSError')
 			expect(SubjectNames.Memory).toBe('Memory')
 			expect(SubjectNames.Timeout).toBe('Timeout')
+			expect(SubjectNames.EventLoopDelay).toBe('EventLoopDelay')
 			expect(SubjectNames.FD).toBe('FD')
 			expect(SubjectNames.HeapSnapshot).toBe('HeapSnapshot')
 		})
 
-		it('should have exactly 6 members', () => {
+		it('should have exactly 7 members', () => {
 			const values = Object.values(SubjectNames)
-			expect(values).toHaveLength(6)
+			expect(values).toHaveLength(7)
 		})
 	})
 
