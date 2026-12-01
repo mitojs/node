@@ -9,7 +9,8 @@ use tower::ServiceExt;
 
 use super::heartbeat::HEARTBEAT_ROUTER;
 use super::info::INFO_ROUTER;
-use super::metrics::{METRICS_PUSH_ROUTER, METRICS_ROUTER};
+use super::metrics::{METRICS_PUSH_ROUTER, METRICS_ROUTER, METRICS_SERIES_ROUTER};
+use super::processes::PROCESSES_ROUTER;
 use super::update_process::UPDATE_PROCESS_ROUTER;
 use crate::data_processor::store::{ProcessMetrics, ProcessStore, PROCESS_DATA, PROCESS_MAP_STORE};
 use crate::ipc::http::common::BaseRouter;
@@ -71,13 +72,13 @@ async fn test_update_process_start() {
     PROCESS_MAP_STORE.set(
         &1,
         ProcessStore {
-            uds_port: 0,
             latest_heartbeat_time: 0,
             metrics: ProcessMetrics::new(),
             registered_subjects: Vec::new(),
             updated_at: Default::default(),
             intervals: Default::default(),
             truncated: Default::default(),
+            series: Default::default(),
         },
     );
     let json = post_update_process("start").await;
@@ -92,13 +93,13 @@ async fn test_update_process_stop() {
     PROCESS_MAP_STORE.set(
         &1,
         ProcessStore {
-            uds_port: 0,
             latest_heartbeat_time: 0,
             metrics: ProcessMetrics::new(),
             registered_subjects: Vec::new(),
             updated_at: Default::default(),
             intervals: Default::default(),
             truncated: Default::default(),
+            series: Default::default(),
         },
     );
     let json = post_update_process("stop").await;
@@ -128,13 +129,13 @@ async fn test_heartbeat_updates_store() {
     PROCESS_MAP_STORE.set(
         &42,
         ProcessStore {
-            uds_port: 0,
             latest_heartbeat_time: 0,
             metrics: ProcessMetrics::new(),
             registered_subjects: Vec::new(),
             updated_at: Default::default(),
             intervals: Default::default(),
             truncated: Default::default(),
+            series: Default::default(),
         },
     );
 
@@ -191,13 +192,13 @@ async fn test_push_and_get_metrics() {
     PROCESS_MAP_STORE.set(
         &7,
         ProcessStore {
-            uds_port: 0,
             latest_heartbeat_time: 1,
             metrics: ProcessMetrics::new(),
             registered_subjects: vec!["CPU".to_string()],
             updated_at: Default::default(),
             intervals: Default::default(),
             truncated: Default::default(),
+            series: Default::default(),
         },
     );
     // 构建包含两个路由的 app
@@ -286,13 +287,13 @@ async fn metrics_include_subject_freshness_and_bounded_truncation() {
     PROCESS_MAP_STORE.set(
         &7,
         ProcessStore {
-            uds_port: 0,
             latest_heartbeat_time: 1,
             metrics: ProcessMetrics::new(),
             registered_subjects: vec!["CPU".to_string()],
             updated_at: Default::default(),
             intervals: [("CPU".into(), 1000)].into(),
             truncated: Default::default(),
+            series: Default::default(),
         },
     );
     PROCESS_MAP_STORE.update_metrics(&7, "CPU", serde_json::json!({"load": 2}));
@@ -329,13 +330,13 @@ async fn unregister_is_idempotent_and_cannot_remove_another_pid() {
         PROCESS_MAP_STORE.set(
             &pid,
             ProcessStore {
-                uds_port: 0,
                 latest_heartbeat_time: 1,
                 metrics: ProcessMetrics::new(),
                 registered_subjects: vec![],
                 updated_at: Default::default(),
                 intervals: Default::default(),
                 truncated: Default::default(),
+                series: Default::default(),
             },
         );
     }
@@ -423,13 +424,13 @@ async fn accepts_sdk_timer_push_with_partial_truncation_metadata() {
     PROCESS_MAP_STORE.set(
         &42,
         ProcessStore {
-            uds_port: 0,
             latest_heartbeat_time: 1,
             metrics: ProcessMetrics::new(),
             registered_subjects: vec!["Timeout".into()],
             updated_at: Default::default(),
             intervals: Default::default(),
             truncated: Default::default(),
+            series: Default::default(),
         },
     );
     let app = Router::new().route(
@@ -444,4 +445,209 @@ async fn accepts_sdk_timer_push_with_partial_truncation_metadata() {
     assert_eq!(stored.truncated.timers, 3);
     assert_eq!(stored.truncated.errors, 0);
     assert!(stored.updated_at["Timeout"] > 1_000_000_000_000);
+}
+
+// ─── GET /processes ─────────────────────────────────────
+
+#[tokio::test]
+#[serial]
+async fn test_list_processes_returns_sorted_summaries() {
+    clear_store();
+    for pid in [200u32, 100u32] {
+        PROCESS_MAP_STORE.set(
+            &pid,
+            ProcessStore {
+                latest_heartbeat_time: 1234,
+                metrics: ProcessMetrics::new(),
+                registered_subjects: vec!["CPU".into(), "Memory".into(), "Timeout".into()],
+                updated_at: Default::default(),
+                intervals: [("CPU".into(), 1000)].into(),
+                truncated: Default::default(),
+                series: Default::default(),
+            },
+        );
+    }
+    PROCESS_MAP_STORE.update_metrics(
+        &100,
+        "CPU",
+        serde_json::json!({"load": 33.2, "useLoad": 28.0}),
+    );
+    PROCESS_MAP_STORE.update_metrics(
+        &100,
+        "Memory",
+        serde_json::json!({"memory": {"rss": 90_000_000, "heapUsed": 30_000_000, "heapTotal": 50_000_000}}),
+    );
+    PROCESS_MAP_STORE.update_metrics(
+        &100,
+        "Timeout",
+        serde_json::json!([{"id": 1}, {"id": 2}, {"id": 3}]),
+    );
+
+    let app = Router::new().route(
+        PROCESSES_ROUTER.get_path(),
+        (PROCESSES_ROUTER.get_handler())(),
+    );
+    let resp = app
+        .oneshot(Request::builder().uri("/processes").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(json["success"], true);
+    let list = json["processes"].as_array().unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0]["pid"], 100);
+    assert_eq!(list[1]["pid"], 200);
+    assert_eq!(list[0]["latest"]["cpu_load"], 33.2);
+    assert_eq!(list[0]["latest"]["rss"], 90_000_000);
+    assert_eq!(list[0]["latest"]["timer_count"], 3);
+}
+
+// ─── GET /metrics/:pid?summary=true ─────────────────────
+
+#[tokio::test]
+#[serial]
+async fn test_metrics_summary_omits_timers_and_keeps_counts_and_recent_errors() {
+    clear_store();
+    PROCESS_MAP_STORE.set(
+        &55,
+        ProcessStore {
+            latest_heartbeat_time: 100,
+            metrics: ProcessMetrics::new(),
+            registered_subjects: vec!["JSError".into(), "Timeout".into()],
+            updated_at: Default::default(),
+            intervals: Default::default(),
+            truncated: Default::default(),
+            series: Default::default(),
+        },
+    );
+    for idx in 0..10 {
+        PROCESS_MAP_STORE.update_metrics(
+            &55,
+            "JSError",
+            serde_json::json!({"name": "Error", "message": format!("err-{}", idx), "timestamp": 1000 + idx}),
+        );
+    }
+    PROCESS_MAP_STORE.update_metrics(
+        &55,
+        "Timeout",
+        serde_json::json!((0..25).map(|id| serde_json::json!({"id": id, "stack": "a.js:1:1"})).collect::<Vec<_>>()),
+    );
+
+    let app = Router::new().route(METRICS_ROUTER.get_path(), (METRICS_ROUTER.get_handler())());
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/metrics/55?summary=true")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(json["success"], true);
+    assert_eq!(json["data"]["timers"].as_array().unwrap().len(), 0);
+    assert_eq!(json["data"]["errors"].as_array().unwrap().len(), 5);
+    assert_eq!(json["data"]["errors"][4]["message"], "err-9");
+    assert_eq!(json["counts"]["errors"], 10);
+    assert_eq!(json["counts"]["timers"], 25);
+}
+
+// ─── GET /metrics/:pid/series ───────────────────────────
+
+#[tokio::test]
+#[serial]
+async fn test_metrics_series_filters_by_window_and_since() {
+    clear_store();
+    PROCESS_MAP_STORE.set(
+        &66,
+        ProcessStore {
+            latest_heartbeat_time: 100,
+            metrics: ProcessMetrics::new(),
+            registered_subjects: vec!["CPU".into(), "Memory".into()],
+            updated_at: Default::default(),
+            intervals: [("CPU".into(), 1000), ("Memory".into(), 1000)].into(),
+            truncated: Default::default(),
+            series: Default::default(),
+        },
+    );
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    // 写入 3 个 CPU 样本：一个超出 60s 窗口，两个在 60s 窗口内
+    PROCESS_MAP_STORE.update_metrics_at(
+        &66,
+        "CPU",
+        serde_json::json!({"load": 10.0, "useLoad": 8.0}),
+        now_ms - 120_000,
+    );
+    PROCESS_MAP_STORE.update_metrics_at(
+        &66,
+        "CPU",
+        serde_json::json!({"load": 20.0, "useLoad": 15.0}),
+        now_ms - 10_000,
+    );
+    PROCESS_MAP_STORE.update_metrics_at(
+        &66,
+        "CPU",
+        serde_json::json!({"load": 30.0, "useLoad": 22.0}),
+        now_ms - 2_000,
+    );
+
+    let app = Router::new().route(
+        METRICS_SERIES_ROUTER.get_path(),
+        (METRICS_SERIES_ROUTER.get_handler())(),
+    );
+
+    // 60s 窗口仅返回 2 条
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/metrics/66/series?window_ms=60000")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let json: serde_json::Value =
+        serde_json::from_slice(&resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(json["success"], true);
+    assert_eq!(json["cpu"].as_array().unwrap().len(), 2);
+
+    // 300s 窗口返回全部 3 条
+    let resp_wide = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/metrics/66/series?window_ms=300000")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let json_wide: serde_json::Value =
+        serde_json::from_slice(&resp_wide.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(json_wide["cpu"].as_array().unwrap().len(), 3);
+
+    // 增量 since 游标仅返回最新 1 条
+    let since = now_ms - 10_000;
+    let resp_inc = app
+        .oneshot(
+            Request::builder()
+                .uri(format!("/metrics/66/series?window_ms=60000&since={}", since))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let json_inc: serde_json::Value =
+        serde_json::from_slice(&resp_inc.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(json_inc["cpu"].as_array().unwrap().len(), 1);
+    assert_eq!(json_inc["cpu"][0]["load"], 30.0);
 }

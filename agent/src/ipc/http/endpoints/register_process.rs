@@ -71,13 +71,13 @@ async fn register_process(
     data.insert(
         payload.pid,
         ProcessStore {
-            uds_port: 0,
             latest_heartbeat_time: now,
             metrics: ProcessMetrics::new(),
             registered_subjects: payload.subjects,
             updated_at,
             intervals: payload.intervals,
             truncated: Default::default(),
+            series: Default::default(),
         },
     );
 

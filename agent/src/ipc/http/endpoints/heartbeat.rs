@@ -54,7 +54,6 @@ pub async fn heartbeat(
     PROCESS_MAP_STORE.update(
         &payload.process_id,
         PartialProcessStore {
-            uds_port: None,
             latest_heartbeat_time: Some(secs),
         },
     );
