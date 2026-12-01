@@ -9,6 +9,12 @@ export default defineConfig({
 			include: ['src/**/*.ts'],
 			exclude: ['src/**/__test__/**'],
 			reportsDirectory: '../../docs/reports/coverage/node',
+			thresholds: {
+				lines: 75,
+				statements: 75,
+				functions: 75,
+				branches: 60,
+			},
 		},
 	},
 })

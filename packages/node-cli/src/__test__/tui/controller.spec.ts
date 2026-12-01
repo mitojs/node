@@ -246,6 +246,99 @@ it('waits for a passive Inspector sample to settle before shutdown completes', a
 	expect(controller.getSnapshot().samples).toEqual([])
 })
 
+it('uses direct Agent summary and series history without firing redundant monitor commands', async () => {
+	const execute = vi.fn(async (command: string) => ({ success: true, command, data: {} }))
+	const getSeries = vi.fn(async (_pid: number, query: { windowMs: number; since: number }) => ({
+		success: true,
+		pid: firstPid,
+		server_time_ms: 20000,
+		registered_subjects: ['CPU', 'Memory'],
+		updated_at: { CPU: 20000, Memory: 20000 },
+		intervals: { CPU: 1000, Memory: 1000 },
+		cpu:
+			query.since === 0
+				? [
+						{ at: 15000, load: 12.5, use_load: 10.0 },
+						{ at: 19000, load: 24.0, use_load: 19.0 },
+					]
+				: [],
+		memory:
+			query.since === 0
+				? [
+						{ at: 15000, rss: 50_000_000, heap_used: 20_000_000, heap_total: 40_000_000 },
+						{ at: 19000, rss: 52_000_000, heap_used: 21_000_000, heap_total: 40_000_000 },
+					]
+				: [],
+		event_loop: [{ at: 19000, p50: 0.5, p95: 1.8, p99: 4.2, max: 9.0 }],
+	}))
+	const controller = new TuiController({
+		getProcesses: () => [processFixture(firstPid)],
+		getProcessInfo: async () => ({
+			metrics: {
+				cpu: { load: 28.0, useLoad: 22.0 },
+				memory: { memory: { rss: 55_000_000, heapUsed: 22_000_000, heapTotal: 40_000_000 } },
+				errors: [],
+				timers: [],
+				event_loop: { p99: 4.2 },
+			},
+			registeredSubjects: ['CPU', 'Memory', 'JSError', 'Timeout'],
+			updatedAt: { CPU: 20000, Memory: 20000, JSError: 20000, Timeout: 20000 },
+			intervals: { CPU: 1000, Memory: 1000, JSError: 30000, Timeout: 5000 },
+			counts: { errors: 0, timers: 17 },
+		}),
+		getSeries,
+		execute,
+		now: () => 20000,
+		pollInterval: 60000,
+	})
+	instances.push(controller)
+	controller.selectProcess(processFixture(firstPid))
+	await flush()
+	// 应完全跳过 monitor-cpu 和 monitor-memory 执行，只调用了 refreshArtifacts 的 history
+	expect(execute.mock.calls.filter(([cmd]) => cmd.startsWith('monitor-'))).toHaveLength(0)
+	expect(getSeries).toHaveBeenCalledTimes(1)
+	const samples = controller.getSnapshot().samples
+	// 应立即拥有 Agent 历史点 + 当前摘要点
+	expect(samples.length).toBeGreaterThanOrEqual(3)
+	expect(samples.at(-1)).toMatchObject({ cpu: 28.0, cpuUser: 22.0, timers: 17, eventLoopP99: 4.2 })
+})
+
+it('uses passive Inspector sampler and releases it before running a formal diagnostic task', async () => {
+	const order: string[] = []
+	const controller = new TuiController({
+		getProcesses: () => [processFixture(firstPid)],
+		getProcessInfo: async () => null,
+		sampleInspector: async () => {
+			order.push('passive-sample')
+			return {
+				cpuPercent: 18.5,
+				cpuUserPercent: 14.0,
+				rss: 64_000_000,
+				heapUsed: 20_000_000,
+				heapTotal: 32_000_000,
+				sampledAt: 10000,
+			}
+		},
+		releasePassiveSampler: async () => {
+			order.push('release-passive')
+		},
+		execute: async (command) => {
+			if (command !== 'history') order.push(`execute:${command}`)
+			return { success: true, command, data: { source: 'inspector' } }
+		},
+		now: () => 10000,
+		pollInterval: 60000,
+	})
+	instances.push(controller)
+	controller.selectProcess(processFixture(firstPid))
+	await flush()
+	expect(controller.getSnapshot().samples.at(-1)).toMatchObject({ cpu: 18.5, rss: 64_000_000, source: 'inspector' })
+	controller.openAction('memory')
+	await controller.run()
+	expect(order.indexOf('release-passive')).toBeGreaterThan(-1)
+	expect(order.indexOf('release-passive')).toBeLessThan(order.indexOf('execute:memory'))
+})
+
 it('does not begin a diagnostic task until the previous passive Inspector sample has finished cleanup', async () => {
 	let finishSample: (value: OutputData) => void = () => {}
 	let reportStarted = false

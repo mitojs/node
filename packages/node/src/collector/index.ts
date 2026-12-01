@@ -1,5 +1,6 @@
 export type { BaseCollector } from './base'
 export { CPUCollector, type CPUData } from './cpu'
+export { EventLoopDelayCollector, type EventLoopDelayData, type EventLoopDelayOptions } from './event-loop'
 export { JsErrorCollector } from './js-error'
 export { MemoryCollector, type MemoryData } from './memory'
-export { TimeoutCollector, type TimeoutData } from './timeout'
+export { TimeoutCollector, type TimeoutCollectorOptions, type TimeoutData } from './timeout'

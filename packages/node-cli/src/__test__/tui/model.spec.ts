@@ -3,13 +3,13 @@ import type { DashboardSample } from '../../tui/model.js'
 import {
 	appendSample,
 	buildSample,
-	chart,
 	filterProcesses,
 	observation,
 	resultLines,
 	validateParameters,
 	viewportLines,
 } from '../../tui/model.js'
+import { trendChart } from '../../tui/trend.js'
 
 const sample = (at: number, cpu: number | null = null): DashboardSample => ({
 	at,
@@ -64,7 +64,9 @@ describe('TUI dashboard truth', () => {
 			10000
 		)
 		expect(old).toMatchObject({ stale: true, ageMs: 9000 })
-		expect(chart([sample(8000, 20), sample(10000, null)], 'cpu', 10000, 60)).toBe(`${'·'.repeat(57)}▂··`)
+		const gapChart = trendChart([sample(8000, 20), sample(10000, null)], 'cpu', 10000, 60, 4)
+		expect(gapChart.current).toBeNull()
+		expect(gapChart.sampleCount).toBe(1)
 	})
 	it('bounds the sample history by time and count, including when time moves backwards', () => {
 		let history: DashboardSample[] = []
@@ -172,7 +174,20 @@ it('uses real Agent subject metadata keys and exposes truncation instead of pres
 })
 
 it('keeps a full minute visible on a compressed chart instead of silently shortening the time window', () => {
-	expect(chart([sample(-48000, 20), sample(10000, null)], 'cpu', 10000, 3)).toBe('▂··')
+	const compressed = trendChart([sample(-48000, 20), sample(10000, null)], 'cpu', 10000, 3, 4)
+	expect(compressed.sampleCount).toBe(1)
+	expect(
+		compressed.rows
+			.map((r) => r[0])
+			.join('')
+			.trim()
+	).not.toBe('')
+	expect(
+		compressed.rows
+			.map((r) => r[2])
+			.join('')
+			.trim()
+	).toBe('')
 })
 
 it('warns that the latest sample aged out while a connection is waiting', () => {
@@ -232,7 +247,20 @@ it('plots SDK values at their original timestamps rather than at the later HTTP 
 		},
 		10000
 	)
-	expect(chart([queried], 'cpu', 10000, 60)).toBe(`${'·'.repeat(57)}▂··`)
+	const queriedChart = trendChart([queried], 'cpu', 10000, 60, 4)
+	expect(queriedChart.sampleCount).toBe(1)
+	expect(
+		queriedChart.rows
+			.map((r) => r[57])
+			.join('')
+			.trim()
+	).not.toBe('')
+	expect(
+		queriedChart.rows
+			.map((r) => r[59])
+			.join('')
+			.trim()
+	).toBe('')
 })
 
 it('retains only the five actual most recent error messages for the C overview table', () => {

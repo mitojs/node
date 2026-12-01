@@ -19,12 +19,14 @@ export interface IpcMessage {
 }
 
 export type MetricConfig = boolean | { interval?: number }
+export type TimeoutMetricConfig = boolean | { interval?: number; maxTracked?: number; captureStack?: boolean }
 
 export interface MitoNodeOption {
 	metrics?: {
 		[SubjectNames.CPU]?: MetricConfig
 		[SubjectNames.Memory]?: MetricConfig
 		[SubjectNames.JSError]?: boolean
-		[SubjectNames.Timeout]?: boolean
+		[SubjectNames.Timeout]?: TimeoutMetricConfig
+		[SubjectNames.EventLoopDelay]?: MetricConfig
 	}
 }

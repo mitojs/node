@@ -13,18 +13,23 @@ describe('JSErrorCollector', () => {
 	})
 
 	describe('subscribe', () => {
-		// 验证 subscribe() 同时支持单个回调和回调数组的注册
-		it('should support subscribing with an array of callbacks or a single callback', () => {
+		// 验证 subscribe() 支持单个回调、回调数组、自动去重与取消订阅
+		it('should deduplicate repeated subscribers and return an unsubscribe callback', () => {
 			const subscriber1 = vi.fn()
-			collector.subscribe(subscriber1)
-			expect(collector['_subscribers']).toContain(subscriber1)
-			expect(collector['_subscribers']).toHaveLength(1)
+			const unsub1 = collector.subscribe(subscriber1)
+			expect(collector['_subscribers'].has(subscriber1)).toBe(true)
+			expect(collector['_subscribers'].size).toBe(1)
 
 			const subscriber2 = vi.fn()
 			collector.subscribe([subscriber1, subscriber2])
-			expect(collector['_subscribers']).toContain(subscriber1)
-			expect(collector['_subscribers']).toContain(subscriber2)
-			expect(collector['_subscribers']).toHaveLength(3)
+			expect(collector['_subscribers'].has(subscriber1)).toBe(true)
+			expect(collector['_subscribers'].has(subscriber2)).toBe(true)
+			// 重复订阅同一回调不应重复触发
+			expect(collector['_subscribers'].size).toBe(2)
+
+			unsub1()
+			expect(collector['_subscribers'].has(subscriber1)).toBe(false)
+			expect(collector['_subscribers'].size).toBe(1)
 		})
 	})
 
@@ -68,7 +73,7 @@ describe('JSErrorCollector', () => {
 			const error = new Error('Test error')
 			process.emit('uncaughtExceptionMonitor', error)
 			expect(subscriber).toHaveBeenCalledWith(error)
-			expect(collector['_subscribers']).toHaveLength(1)
+			expect(collector['_subscribers'].size).toBe(1)
 			expect(collector['_teardown']).toHaveLength(1)
 
 			// 重置计数
@@ -82,7 +87,7 @@ describe('JSErrorCollector', () => {
 			process.emit('uncaughtExceptionMonitor', error)
 			process.off('uncaughtException', noop)
 
-			expect(collector['_subscribers']).toHaveLength(0)
+			expect(collector['_subscribers'].size).toBe(0)
 			expect(collector['_teardown']).toHaveLength(0)
 			expect(subscriber).not.toHaveBeenCalled()
 		})

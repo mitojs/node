@@ -14,3 +14,12 @@ export interface MemoryData {
 export interface HeapSnapshotResult {
 	filename: string
 }
+
+export interface EventLoopDelayData {
+	min: number
+	mean: number
+	p50: number
+	p95: number
+	p99: number
+	max: number
+}

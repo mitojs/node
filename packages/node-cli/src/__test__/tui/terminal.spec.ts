@@ -84,6 +84,13 @@ describe('stable terminal frame output', () => {
 		output.stdout.write('header\nfooter')
 		expect(take()).toContain('\u001b[20;1H\u001b[0m\u001b[K')
 	})
+	it('omits CSI K on exact full-width lines so VT100 pending-wrap does not erase the rightmost border cell', () => {
+		const { output, take } = terminal(10, 5)
+		output.stdout.write('╭────────╮')
+		const frame = take()
+		expect(frame).toContain('╭────────╮')
+		expect(frame).not.toContain('\u001b[K')
+	})
 	it('restores the original terminal and cursor exactly once and ignores late frames after close', () => {
 		const before = process.listenerCount('exit')
 		const { output, take } = terminal()

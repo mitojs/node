@@ -52,10 +52,11 @@ await monitor.start()
 | --- | --- | --- | --- |
 | `metrics.CPU` | `boolean \| { interval?: number }` | `true`，5000 ms | 进程 CPU 使用率：用户态与总负载；多核可超过 100% |
 | `metrics.Memory` | `boolean \| { interval?: number }` | `true`，5000 ms | V8 堆统计、各堆空间与 `process.memoryUsage()` |
-| `metrics.JSError` | `boolean` | `true` | 事件驱动的被动错误观察 |
-| `metrics.Timeout` | `boolean` | `true`，5000 ms | 当前活跃 `setTimeout` / `setInterval` 快照与创建位置 |
+| `metrics.JSError` | `boolean` | `true` | 事件驱动的被动错误观察（订阅列表使用 `Set` 去重） |
+| `metrics.Timeout` | `boolean \| { maxTracked?: number; captureStack?: boolean; pruneEvery?: number }` | `true`，5000 ms | 当前活跃 `setTimeout` / `setInterval` 快照与创建位置；支持关闭栈捕获或调整追踪上限与周期裁剪步长 |
+| `metrics.EventLoopDelay` | `boolean \| { interval?: number; resolution?: number }` | `true`，5000 ms | 基于 `perf_hooks.monitorEventLoopDelay` 的事件循环延迟直方图（`p50` / `p95` / `p99` / `max` / `mean`，单位 ms） |
 
-CPU / Memory 的 `interval` 单位为毫秒，必须是有限正数。Timeout 当前只支持开关，不能通过选项设置采样周期。
+CPU / Memory / EventLoopDelay 的 `interval` 单位为毫秒，必须是有限正数。Timeout 支持配置 `maxTracked`（默认 1000）、`captureStack`（默认 `true`，高频场景可设为 `false` 进一步降本）和 `pruneEvery`（默认 128）。
 
 例如，只启用 CPU 和内存：
 
@@ -142,11 +143,11 @@ cargo test --locked --manifest-path agent/Cargo.toml
 
 ## 当前验证范围
 
-2026-10-22 已在 Darwin ARM64、真实 Node 20.19.0 / 22.22.2 上完成源码构建、干净安装和 SDK / CLI 联调；SDK 49 项单测通过，行覆盖率 81.39%。
+2026-12-01 已在 Darwin ARM64、真实 Node 22.22.2 上完成源码构建、全量单测与 SDK / Agent / CLI 联调；SDK 52 项单测、Rust Agent 79 项单测全部通过。
 
 源码与发布流水线的目标包括 darwin-arm64、darwin-x64、linux-x64-musl、linux-arm64-musl、win-x64；Windows 文件名为 `mitojs-agent-win-x64.exe`。其余四个平台当前仓库二进制仍为历史产物，公开发布前必须运行五平台新构建与 manifest 校验，不能把本地验证当作全平台验证。
 
-高频定时器场景 CPU 配对增量中位数为 2.11 个单核百分点，包含 Agent 后 RSS 增量中位数为 12.01 MiB；这些只是当前样例测量结果，不承诺固定开销上限。测量方法、结果摘要和功能自测范围见[仓库验证说明](../../docs/validation.md)。
+5 组配对基准测量显示：高频定时器场景（`timer-churn`，含默认 `captureStack: true` 与新增 `EventLoopDelay`）CPU 配对增量中位数已从优化前的 2.11 个单核百分点降至 **0.83 个单核百分点**（均值 0.84 pp），Node RSS 增量中位数 9.68 MiB，Agent RSS 中位数 3.22 MiB（另计）；这些为当前机器样例测量结果，不承诺固定开销上限。测量方法、结果摘要和功能自测范围见[仓库验证说明](../../docs/validation.md)。
 
 ## 许可证
 

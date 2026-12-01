@@ -122,13 +122,14 @@ with tempfile.TemporaryDirectory(prefix="mito-terminal-test-") as directory:
                 pump(.05)
             return expected in output[start:].decode("utf8", "replace")
 
-        task_down = press_expect(b"\x1b[B", "› 查看内存详情")
-        task_up = press_expect(b"\x1b[A", "› 采集 CPU Profile")
+        palette_open = press_expect(b":", "命令面板")
+        task_down = press_expect(b"\x1b[B", "▸ 查看内存详情")
+        task_up = press_expect(b"\x1b[A", "▸ 采集 CPU Profile")
         parameter_open = press_expect(b"\r", "采集时长 (ms): 10000▏")
         parameter_down = press_expect(b"\x1b[B", "输出目录: .▏")
         os.write(master, b"\x1b")
         pump(.2)
-        keyboard_tasks = task_down and task_up and parameter_open and parameter_down
+        keyboard_tasks = palette_open and task_down and task_up and parameter_open and parameter_down
         offset = len(output)
         pump(2)
         steady = bytes(output[offset:])

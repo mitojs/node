@@ -49,6 +49,27 @@ describe('TimeoutCollector', () => {
 			clearTimeout(time1)
 			clearInterval(time2)
 		})
+
+		it('prunes destroyed handles lazily without scanning on every creation and supports captureStack: false', () => {
+			const collector = new TimeoutCollector({ maxTracked: 4, captureStack: false, pruneEvery: 128 })
+			const getSpy = vi.spyOn(collector, 'get')
+			const created: NodeJS.Timeout[] = []
+			for (let i = 0; i < 6; i++) {
+				const t = setTimeout(() => {}, 60000)
+				clearTimeout(t)
+				created.push(t)
+			}
+			// 热路径不再每次 setTimeout 都全表调用 get()
+			expect(getSpy).not.toHaveBeenCalled()
+			// 已清除的句柄会在满容惰性清理时被回收，不误记为丢弃
+			expect(collector.getDroppedCount()).toBe(0)
+			const active = setTimeout(() => {}, 60000)
+			const snap = collector.get()
+			expect(snap.size).toBe(1)
+			expect([...snap.values()][0].stack).toBe('')
+			clearTimeout(active)
+			collector.destroy()
+		})
 	})
 })
 

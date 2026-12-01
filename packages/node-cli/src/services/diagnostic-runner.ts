@@ -9,6 +9,7 @@ export interface DiagnosticSettings {
 	port?: number
 	agentPort?: number
 	timeout?: number
+	json?: boolean
 	signal?: AbortSignal
 	onEvent?: (event: DiagnosticEvent) => void
 	session?: InspectorSession
@@ -64,10 +65,14 @@ export async function executeDiagnostic(
 		)
 	settings.signal?.addEventListener('abort', onAbort, { once: true })
 	if (settings.signal?.aborted) onAbort()
-	const timer = setTimeout(
-		() => controller.abort(Object.assign(new Error(`Diagnostic timeout after ${timeout}ms`), { code: 'TIMEOUT' })),
-		timeout
-	)
+	const timer =
+		command === 'watch'
+			? undefined
+			: setTimeout(
+					() =>
+						controller.abort(Object.assign(new Error(`Diagnostic timeout after ${timeout}ms`), { code: 'TIMEOUT' })),
+					timeout
+				)
 	let rejectAbort: ((reason: unknown) => void) | undefined
 	const abortPromise = new Promise<never>((_resolve, reject) => {
 		rejectAbort = reject
@@ -79,7 +84,7 @@ export async function executeDiagnostic(
 		port,
 		agentPort,
 		timeout,
-		json: true,
+		json: settings.json ?? true,
 		session: settings.session,
 		signal: controller.signal,
 		output: () => {},
@@ -92,7 +97,7 @@ export async function executeDiagnostic(
 		settings.onEvent?.({ type: 'started', command, elapsedMs: 0 })
 		if (controller.signal.aborted) throw controller.signal.reason
 		const operation = async () => {
-			if (plugin.subject || command === 'diagnose') {
+			if (plugin.subject || command === 'diagnose' || command === 'ps' || command === 'watch') {
 				const client = new AgentClient(agentPort, { signal: controller.signal, timeout })
 				if (await client.isAvailable()) ctx.agentClient = client
 			}
@@ -147,7 +152,7 @@ export async function executeDiagnostic(
 			errorCode: 'CLEANUP_FAILED',
 			error: `${result.error || 'Diagnostic completed'}; session cleanup failed: ${cleanupWarning}`,
 		}
-	if (command !== 'history' && settings.recordHistory !== false) {
+	if (command !== 'history' && command !== 'ps' && command !== 'watch' && settings.recordHistory !== false) {
 		try {
 			const record = await new HistoryStore({ directory: settings.historyDir ?? options.historyDir }).append({
 				pid: settings.pid,

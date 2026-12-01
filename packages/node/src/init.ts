@@ -21,6 +21,7 @@ export const DEFAULT_MITO_NODE_OPTION: MitoNodeOption = {
 		[SubjectNames.Memory]: true,
 		[SubjectNames.JSError]: true,
 		[SubjectNames.Timeout]: true,
+		[SubjectNames.EventLoopDelay]: true,
 	},
 }
 export function initOption(option?: MitoNodeOption) {

@@ -4,9 +4,10 @@ Node.js 性能监控与诊断工具集。SDK 采集 CPU、内存、JS 错误和�
 
 ## 特性
 
-- **C 版诊断工作台**：总览、CPU、内存、错误、定时器、产物六个页签；指标与证据、诊断任务与参数、最近产物分区展示。
-- **同屏趋势图**：总览同时展示 CPU 与 RSS 连续曲线，内存页同时展示 RSS 与 Heap；各图显示当前值、样本均值和峰值。
-- **Agent CLI**：一次命令输出一个 JSON 结果，提供错误码、退出码、超时和取消语义。
+- **Observatory 观测台（TUI）**：圆角内嵌标题面板、顶部 4 枚实时 KPI 进度仪表卡（CPU / 内存 / EventLoop p99 / 错误与定时器）、全宽双 Braille 面积曲线、底部三联洞察摘要，以及 `:` / `Enter` 居中模糊搜索命令面板与 `D/C/M/E` 一键快捷诊断。
+- **高分辨率 Braille 2×4 面积曲线**：默认采用 Braille 2×4 连续 Bresenham 栅格化 + 同列极值包络 + 柔和点阵面积阴影（支持 `G` / `--chart-style` 切换 `braille|box|ascii`），支持 `T`（`1m/5m/15m`）时间窗、`Z`（0 基线 / 聚焦缩放）、`Space` 暂停/恢复自动回填、P95 与趋势箭头、以及 V8 Heap Spaces 占比条。
+- **Agent & 人类双模态 CLI**：`--json` 输出严格单行 JSON 与明确退出码，人类模式支持 `--format text|table|json` 表格与颜色排版；新增 `ps`（`list`）进程发现与 `watch` 持续流式监控（支持 `--json` NDJSON 与人类 sparkline）。
+- **低开销 SDK 与事件循环监控**：新增 `EventLoopDelay` 采集器（`p50/p95/p99/max`），`TimeoutCollector` 周期裁剪与轻量栈捕获大幅降低高频定时器开销；Rust Agent 维护 900 点 / 15 分钟有界时序环形缓冲（`/processes`、`/metrics/:pid?summary=true`、`/metrics/:pid/series`）。
 - **按需诊断**：CPU Profile、Heap Snapshot、进程报告、目标进程代码执行；CPU 与内存优先读取新鲜 Agent 数据，必要时通过 Inspector 获取。
 - **组合证据**：实际 CPU 热点、内存和定时器变化；证据不足时明确说明，不根据短时增长确认泄漏。
 - **历史与对比**：保存诊断记录、重开结果、比较同进程同命令的两次成功记录、查找产物绝对路径。
@@ -85,19 +86,20 @@ node packages/node-cli/dist/cli.mjs --interactive --pid 12345
 
 | 按键 | 行为 |
 | --- | --- |
-| `/`、R | 搜索 / 刷新进程列表 |
-| ← / → | 切换总览、CPU、内存、错误、定时器、产物页签 |
-| Tab / Shift+Tab | 切换区域或参数字段 |
-| ↑ / ↓、Enter | 工作台直接选择任务；Enter 进入参数，编辑参数时 ↑ / ↓ 切换字段 |
-| Ctrl+U | 清空当前参数字段 |
-| Esc | 返回；任务执行中请求取消并等待连接清理 |
-| H、X | 历史记录；展开完整命令或结果堆栈 |
-| PgUp / PgDn、J / K | 滚动长内容 |
-| ?、Ctrl+C | 帮助；清理连接并退出 |
+| `:` / `Ctrl+K` / `Enter` | 打开居中命令面板，模糊搜索 11 项诊断任务并编辑参数执行 |
+| `D` / `C` / `M` / `E` | 单键直达：组合诊断 / 采集 CPU Profile / 保存堆快照 / 运行调试代码 |
+| `1–6` / `←` `→` | 直达或切换总览、CPU、内存、错误、定时器、产物页签 |
+| `T` / `Z` / `G` / `Space` | 切换时间窗（1m/5m/15m）/ 切换 0 基线与聚焦缩放 / 切换曲线样式（Braille/Box/ASCII）/ 暂停并恢复回填 |
+| `/`、R、S | 进程列表搜索 / 刷新 / 切换排序（SDK 优先 / PID / 时间）；结果页 `/` 页内搜索、`n/N` 跳转 |
+| ↑ / ↓、Tab | 选择列表项或切换参数字段；参数输入支持 `←/→`、`Home/End`、`Ctrl+A/E/W/U`、`Delete` 完整光标编辑 |
+| H、C、F | 交互式历史浏览器：`Space` 双选记录、`C` 一键对比、`F` 按当前 PID 过滤 |
+| X、V、Y | 展开完整命令或错误堆栈 / 结果页切换原始 JSON / 产物页 OSC 52 复制路径 |
+| P、PgUp / PgDn、J / K | 切换目标进程 / 滚动长内容 |
+| Esc、?、Ctrl+C | 关闭面板、返回或取消任务 / 帮助 / 清理连接并退出 |
 
-CPU 的 100% 约为一个逻辑 CPU，多核可超过 100%。RSS 是进程驻留内存，Heap 是 V8 JS 堆。缺失与过期采样不当作零值；仅通过 Inspector 连接时会提示错误 / 定时器需要接入 SDK 并连接 Agent。工作台使用独立终端缓冲区，只重绘发生变化的行；诊断文件保存后显示绝对路径与查看方式，部分失败也保留已保存的产物信息。
+CPU 的 100% 约为一个逻辑 CPU，多核可超过 100%。RSS 是进程驻留内存，Heap 是 V8 JS 堆；接入 SDK 后状态栏同时展示 EventLoop `EL p99`。缺失与过期采样不当作零值；仅通过 Inspector 连接时复用单一被动采样连接并提示错误 / 定时器需要接入 SDK 并连接 Agent。工作台使用独立终端缓冲区，只重绘发生变化的行；诊断文件保存后显示绝对路径与查看方式，部分失败也保留已保存的产物信息。
 
-两张趋势图使用相同的最近 60 秒时间窗口，纵轴分别按实际范围缩放，CPU 单位为 `%`，内存为 `MiB`。曲线连接连续有效样本，缺失、过期或切换来源处断开，也不会向最后一个样本之后补线。均值与峰值按真实采样时间计算，重复轮询不会重复计数。
+趋势图默认采用 Braille 2×4 高分辨率连续折线（支持 `1m/5m/15m` 窗口并自动从 Rust Agent 时序缓冲回填），纵轴使用与网格行严格对齐的 Nice Ticks，附带 80% 警戒线与均值参考线、P95 统计与趋势箭头（`↗/↘/→`）。曲线连接连续有效样本，缺失、过期或切换来源处断开，也不会向最后一个样本之后补线。
 
 ## Agent 使用：结构化 CLI
 
@@ -118,12 +120,14 @@ mito-node history --artifacts --json
 
 | 命令 | 用途 | 主要参数 |
 | --- | --- | --- |
-| `cpuprofile` | CPU Profile | `--duration <ms>`，默认 10000 |
+| `ps`（别名 `list`） | 列出本机 Node.js 进程及 SDK / CPU / RSS 状态 | `--all`；无需 PID |
+| `watch` | 持续流式监控（人类 sparkline / `--json` NDJSON） | `--interval <ms>`、`--count <n>` |
+| `cpuprofile` | CPU Profile | `-d, --duration <ms>`，默认 10000 |
 | `heapsnapshot` | 堆快照 | `--dir <dir>` |
 | `memory` / `monitor-memory` | 内存详情 / 一次内存快照 | — |
 | `monitor-cpu` | 一次 CPU 使用率 | — |
 | `errors` / `timers` | 最近错误 / 当前活跃定时器与创建位置 | 需要 SDK 对应采集项与 Agent |
-| `diagnose` | CPU 热点、内存与定时器变化 | `--duration <ms>` 默认 3000；`--scenario` 取 `cpu`、`memory`、`timers`、`all` 中一个值 |
+| `diagnose` | CPU 热点、内存与定时器变化 | `-d, --duration <ms>` 默认 3000；`--scenario` 取 `cpu`、`memory`、`timers`、`all` 中一个值 |
 | `history` | 列表、详情、对比、产物路径 | `--id <id>`、`--compare <id1,id2>`、`--artifacts` 三者互斥；无需 PID |
 | `run-code` | 目标进程内执行表达式或代码体 | `--code <code>` 或 `--file <file>`，二选一；代码体用 `return` 返回结果 |
 | `start-inspect` / `stop-inspect` | 启用 / 关闭 Inspector | `--port <port>` |
@@ -157,9 +161,9 @@ cargo test --locked --manifest-path agent/Cargo.toml
 pnpm test:package    # 构建、打包并在干净目录安装与联调
 ```
 
-当前回归：TypeScript 241 项、Rust 81 项、构建 CLI E2E 18 项通过。覆盖率、性能样本与平台边界见[验证说明](docs/validation.md)。原始日志、覆盖率 HTML、终端回放与诊断文件仅保存在本地 `docs/reports/`，不提交到仓库。
+当前回归（2026-12-01）：TypeScript 包内单测 306 项（shared 19 / SDK 52 / CLI 235）、构建与包装工具测试 11 项、Rust Agent 79 项、构建 CLI E2E 22 项全部通过。性能基准与平台边界见[验证说明](docs/validation.md)。原始日志、覆盖率 HTML、终端回放与诊断文件仅保存在本地 `docs/reports/`，不提交到仓库。
 
-当前本地运行验证覆盖 Darwin ARM64 与 Node 20.19.0 / 22.22.2。其余四个平台随仓库保存的二进制仍为历史产物，公开发布前须由 release workflow 重建五个平台并校验 manifest；本次未执行远端 CI，也未发布 npm。高频定时器场景 CPU 增量中位数仍为 2.11 个单核百分点，未达到 1 个百分点参考目标；不能把性能结果概括为“零阻塞”或固定低于某个开销上限。
+当前本地运行验证覆盖 Darwin ARM64 与 Node 22.22.2。其余四个平台随仓库保存的二进制仍为历史产物，公开发布前须由 release workflow 重建五个平台并校验 manifest；本次未执行远端 CI，也未发布 npm。优化后高频定时器场景（`timer-churn`，5 组配对）CPU 配对增量中位数已从 2.11 个单核百分点降至 **0.83 个单核百分点**（均值 0.84 pp），但共享机器存在负载波动，仍不承诺固定开销上限。
 
 ## 贡献与许可证
 

@@ -38,7 +38,9 @@ it('sends a heartbeat after thirty seconds and restores a lost registration', as
 	await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r))
 	process.env.MITO_AGENT_TCP_PORT = String((server.address() as any).port)
 	vi.useFakeTimers()
-	client = new MitoNode({ metrics: { CPU: false, Memory: false, JSError: false, Timeout: false } })
+	client = new MitoNode({
+		metrics: { CPU: false, Memory: false, JSError: false, Timeout: false, EventLoopDelay: false },
+	})
 	await client.start()
 	await vi.advanceTimersByTimeAsync(29999)
 	expect(routes).toEqual(['/ipc/register_process'])
@@ -60,7 +62,9 @@ it('does not resurrect registration when destroyed during Agent recovery', async
 	await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r))
 	process.env.MITO_AGENT_TCP_PORT = String((server.address() as any).port)
 	vi.useFakeTimers()
-	client = new MitoNode({ metrics: { CPU: false, Memory: false, JSError: false, Timeout: false } })
+	client = new MitoNode({
+		metrics: { CPU: false, Memory: false, JSError: false, Timeout: false, EventLoopDelay: false },
+	})
 	await client.start()
 	let finishRecovery!: () => void
 	recovery.gate = new Promise<void>((r) => {

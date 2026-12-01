@@ -2,6 +2,7 @@ import type { DiagnosticContext, DiagnosticResult, PluginOption } from './types.
 
 export interface DiagnosticPlugin {
 	name: string
+	aliases?: string[]
 	description: string
 	label?: string
 	subject?: 'CPU' | 'Memory' | 'JSError' | 'Timeout'

@@ -1,20 +1,23 @@
 import { BaseCollector } from './base'
 
 export class JsErrorCollector extends BaseCollector<Error> {
-	private _subscribers: Array<(err: Error) => void> = []
+	// 使用 Set 防止同一回调被重复注册导致重复通知，并支持精确取消订阅。
+	private _subscribers: Set<(err: Error) => void> = new Set()
 
 	private handleError(err: Error) {
-		this._subscribers.forEach((cb) => cb(err))
+		for (const cb of this._subscribers) cb(err)
 	}
 
 	public get() {
 		return undefined
 	}
 
-	// TODO:这里会重复订阅
-	subscribe(cb: ((err: Error) => void) | Array<(err: Error) => void>): void {
+	subscribe(cb: ((err: Error) => void) | Array<(err: Error) => void>): () => void {
 		const callbacks = Array.isArray(cb) ? cb : [cb]
-		this._subscribers.push(...callbacks)
+		for (const fn of callbacks) this._subscribers.add(fn)
+		return () => {
+			for (const fn of callbacks) this._subscribers.delete(fn)
+		}
 	}
 
 	protected listen() {
@@ -28,6 +31,6 @@ export class JsErrorCollector extends BaseCollector<Error> {
 
 	destroy(): void {
 		super.destroy()
-		this._subscribers.length = 0
+		this._subscribers.clear()
 	}
 }

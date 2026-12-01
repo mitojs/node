@@ -8,59 +8,55 @@
 
 系统由三层组成：
 
-- **SDK (`@mitojs/node`)** — 集成到目标 Node.js 应用中。定时运行采集器，启动 Rust Agent 二进制，通过 Worker Thread HTTP 代理进行通信。
-- **CLI (`@mitojs/node-cli`)** — 通过 Inspector 协议（WebSocket）连接到目标 Node.js 进程。提供 CPU Profiling、Heap Snapshot、内存信息、进程报告和远程代码注入功能。有两种使用方式：
-  - **AI Agent 模式**：供 AI Agent 调用，用于查看 Node.js 进程信息和下发命令。
-  - **交互式 TUI 模式**：供人使用，基于 Ink/React 构建终端 UI，实时查看某个 JS 进程的运行信息。
-- **Rust Agent (`agent/`)** — 高性能二进制程序，负责 IPC 与数据处理。使用 axum/tokio 构建 HTTP 服务，跨平台编译支持 darwin-arm64、darwin-x64、linux-x64-musl、linux-arm64-musl、win-x64。
+- **SDK (`@mitojs/node`)** — 集成到目标 Node.js 应用中。定时运行采集器（CPU、内存、JS 错误、活跃定时器、EventLoop 延迟），按需拉起共享 Rust Agent 二进制，直接通过本地 HTTP（默认端口 16666）通信。
+- **CLI (`@mitojs/node-cli`)** — 优先读取 Rust Agent 聚合与时序接口，必要时通过 Inspector 协议（WebSocket）连接目标 Node.js 进程。提供 `ps`、`watch`、CPU Profiling、Heap Snapshot、内存信息、进程报告、组合诊断与远程代码执行功能。有两种使用方式：
+  - **AI Agent / 脚本模式**：通过 `--json` 或 `--format text|table|json` 获取结构化结果或持续流式 NDJSON。
+  - **交互式 TUI 模式**：供人使用，基于 Ink/React 构建终端诊断工作台，提供 Braille 2×4 高分辨率曲线、1–6 页签直达与交互式历史对比。
+- **共享协议 (`@mitojs/node-shared`)** — SDK 与 CLI 共用的指标类型、主题常量与诊断代码片段。
+- **Rust Agent (`agent/`)** — 高性能二进制程序，负责进程注册、心跳存活清理、指标聚合与 15 分钟有界时序环形缓冲（`/processes`、`/metrics/:pid?summary=true`、`/metrics/:pid/series`）。使用 axum/tokio 构建 HTTP 服务，跨平台编译支持 darwin-arm64、darwin-x64、linux-x64-musl、linux-arm64-musl、win-x64。
 
 ### Monorepo 结构
 
-使用 pnpm workspaces + Nx 任务运行器管理。
+使用 pnpm workspaces 管理。
 
-| 包名               | 路径                 | 描述                                                      |
-| ------------------ | -------------------- | --------------------------------------------------------- |
-| `@mitojs/node`     | `packages/node/`     | 核心 SDK — 采集器、Rust Agent 管理、Worker Thread 代理    |
-| `@mitojs/node-cli` | `packages/node-cli/` | CLI 工具 — Inspector 协议、TUI（Ink/React）、Commander.js |
-| `@mono/rollup`     | `utils/rollup/`      | 共享 Rollup 构建工具（`batch-rollup` 命令）               |
-| `@mono/tsconfig`   | `utils/tsconfig/`    | 共享 TypeScript 基础配置                                  |
-| `@mono/react-19`   | `app/react-19/`      | 示例 React 19 应用（Vite）                                |
-| Rust Agent         | `agent/`             | Rust 二进制程序（axum、tokio、serde）                     |
+| 包名                   | 路径                 | 描述                                                            |
+| ---------------------- | -------------------- | --------------------------------------------------------------- |
+| `@mitojs/node`         | `packages/node/`     | 核心 SDK — 采集器、共享 Rust Agent 管理、直接 HTTP 上报         |
+| `@mitojs/node-cli`     | `packages/node-cli/` | CLI 工具 — Inspector 协议、TUI（Ink/React）、Commander.js       |
+| `@mitojs/node-shared`  | `packages/shared/`   | 共享协议常量、指标类型定义与诊断 Recipe                         |
+| `@mono/tsconfig`       | `utils/tsconfig/`    | 共享 TypeScript 基础配置                                        |
+| Rust Agent             | `agent/`             | Rust 二进制程序（axum、tokio、serde、有界时序缓冲）             |
 
 ### 核心架构模式
 
-- **Collector/Subject 模式**：`BaseCollector<T>` → 具体采集器；`BaseMonitoringSubject<T>` 继承 RxJS `Subject`，实现响应式数据流。
+- **Collector/Subject 模式**：`BaseCollector<T>` → 具体采集器（CPU/Memory/JSError/Timeout/EventLoopDelay）；`BaseMonitoringSubject<T>` 继承自研轻量 `ReactiveSubject`，实现响应式数据流。
 - **跨平台二进制管理**：`binary.ts` 中进行平台检测，预编译二进制存放于 `packages/node/binaries/`。
-- **Worker Thread 隔离**：代理线程（`proxy_thread/`）运行 HTTP 服务（端口 16667），不阻塞主线程即可与 Agent 通信。
-- **Inspector 协议**：CLI 使用原生 WebSocket 对接 Chrome DevTools Protocol。
-- **Shimmer 模式**：`shared/shimmer.ts` 中的 `wrap`/`unwrap` 用于 monkey-patch 全局对象（setTimeout/setInterval）。
+- **直接 HTTP 上报与共享 Agent**：SDK 通过本地 `127.0.0.1:16666` HTTP 直接向 Rust Agent 上报指标并维持心跳；Agent 维护 900 点 / 15 分钟环形缓冲供 TUI / `watch` 秒级回填。
+- **Inspector 协议**：CLI 使用原生 WebSocket 对接 Chrome DevTools Protocol，仅对无 SDK 进程维护可复用的被动采样会话，并在诊断前释放所有权。
+- **Shimmer 模式**：`shared/shimmer.ts` 中的 `wrap`/`unwrap` 用于 monkey-patch 全局对象（`setTimeout`/`setInterval`），采用周期裁剪与轻量栈捕获降低热路径开销。
 
 ---
 
 ## 构建与命令
 
-**前置要求：** Node.js >= 20，pnpm >= 10，Rust 工具链（构建 Agent 时需要）
+**前置要求：** Node.js `^20.19.0 || >=22.12.0`，pnpm >= 10，Rust 工具链（构建 Agent 时需要）
 
-| 命令                     | 描述                                            |
-| ------------------------ | ----------------------------------------------- |
-| `pnpm install`           | 安装依赖（`preinstall` 钩子强制使用 pnpm）      |
-| `pnpm esm`               | 并行构建 ESM 产物                               |
-| `pnpm watch:esm`         | ESM 监听模式构建                                |
-| `pnpm build`             | 完整构建（TypeScript + Rollup + Rust Agent）    |
-| `pnpm build:rust`        | 仅构建 Rust Agent（`cd agent && ./build.sh`）   |
-| `pnpm test`              | 并行运行所有测试                                |
-| `pnpm clean`             | 清理构建产物（`dist/`、`esm/`、`.tsbuildinfo`） |
-| `pnpm clean:node_module` | 清理所有 `node_modules`                         |
-| `pnpm web:dev`           | 启动 React 19 示例应用开发服务器                |
-| `pnpm commit`            | 暂存所有文件 + 交互式规范化提交（czg）          |
+| 命令                     | 描述                                                   |
+| ------------------------ | ------------------------------------------------------ |
+| `pnpm install`           | 安装依赖（`preinstall` 钩子强制使用 pnpm）             |
+| `pnpm build:ts`          | 按序构建 `@mitojs/node-shared` → `@mitojs/node` → CLI  |
+| `pnpm build:rust`        | 仅构建当前平台 Rust Agent（`cd agent && bash ./build.sh`） |
+| `pnpm build`             | 完整构建（TypeScript / Vite CLI + Rust Agent）         |
+| `pnpm test`              | 运行包装工具测试与所有包的 Vitest 单测                 |
+| `pnpm test:e2e`          | 完整构建并运行真实 SDK → Agent → CLI / PTY E2E 测试    |
+| `pnpm lint`              | Biome 代码检查                                         |
+| `pnpm check`             | `lint` + `test` + `build:ts` + `cargo check --locked`  |
+| `pnpm clean`             | 清理构建产物（`dist/`、`esm/`、`.tsbuildinfo`）        |
+| `pnpm commit`            | 暂存所有文件 + 交互式规范化提交（czg）                 |
 
 **包级别构建：**
-- `@mitojs/node`：`tsc -b` → `dist/`（CommonJS，ES2020）
-- `@mitojs/node-cli`：`tsc -b` → `esm/`，然后 `batch-rollup` → `dist/`（ESM + CJS）
-
-**Nx 任务依赖关系：**
-- `rollup` 依赖 `esm`
-- `esm` 和 `test` 无前置依赖
+- `@mitojs/node-shared` / `@mitojs/node`：`scripts/build-tsc.mjs` → `dist/`（CommonJS + 类型声明）
+- `@mitojs/node-cli`：Vite 8 构建 → `dist/`（`index.esm.js`、`index.cjs`、`cli.mjs`、`interactive-cli.mjs`）
 
 ---
 
@@ -146,11 +142,10 @@ pnpm --filter @mitojs/node-cli test  # 运行 CLI 包的测试
 
 **测试位置：**
 - `agent/src/helper/tests.rs` — helper 模块公开 API（error、config、constants、path）
-- `agent/src/data_processor/tests.rs` — Store CRUD、指标分发、枚举序列化
-- `agent/src/data_processor/subscribe.rs`（行内）— `process_data()` 私有函数
-- `agent/src/ipc/process.rs`（行内）— `IpcMessage` 序列化、`get_ipc_path()`
+- `agent/src/data_processor/tests.rs` — Store CRUD、指标分发、15 分钟时序环形缓冲与淘汰
+- `agent/src/ipc/process.rs`（行内）— `IpcMessage` 序列化、继承 fd 通信
 - `agent/src/ipc/http/http.rs`（行内）— `classify_server_error()` 私有函数
-- `agent/src/ipc/http/endpoints/tests.rs` — HTTP 端点集成测试（info、heartbeat、metrics、update_process）
+- `agent/src/ipc/http/endpoints/tests.rs` — HTTP 端点集成测试（info、heartbeat、processes、metrics summary/series、update_process）
 
 **运行测试：**
 ```bash
@@ -192,10 +187,9 @@ Red → Green → Refactor
 
 ## 安全
 
-- Rust Agent 二进制以子进程方式启动，通过 fd 3 进行 IPC 通信。确保 `packages/node/binaries/` 中的二进制文件可信且未被篡改。
-- Worker Thread 代理服务监听端口 16667 — 仅用于本地 Agent 通信。
-- Inspector 协议连接（`@mitojs/node-cli`）使用 SIGUSR1 激活目标进程调试器。仅对自己拥有的进程使用。
-- CLI 的远程代码注入功能应仅限于开发/调试环境使用。
+- Rust Agent 二进制以子进程方式启动，通过继承 fd 3 进行就绪 IPC 通信，HTTP 服务仅监听 `127.0.0.1` 回环地址（默认端口 16666）。确保 `packages/node/binaries/` 中的二进制文件可信且未被篡改。
+- Inspector 协议连接（`@mitojs/node-cli`）在 POSIX 上使用 SIGUSR1 按需激活目标进程调试器并校验 PID。仅对自己拥有的进程使用。
+- CLI 的远程代码执行功能应仅限于开发/调试环境使用。
 
 ---
 

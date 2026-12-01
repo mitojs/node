@@ -17,7 +17,8 @@ use super::{
     endpoints::{
         heartbeat::HEARTBEAT_ROUTER,
         info::INFO_ROUTER,
-        metrics::{METRICS_PUSH_ROUTER, METRICS_ROUTER},
+        metrics::{METRICS_PUSH_ROUTER, METRICS_ROUTER, METRICS_SERIES_ROUTER},
+        processes::PROCESSES_ROUTER,
         register_process::REGISTER_PROCESS_ROUTER,
         unregister_process::UNREGISTER_PROCESS_ROUTER,
         update_process::UPDATE_PROCESS_ROUTER,
@@ -38,11 +39,13 @@ pub async fn setup_http_server(
         .route("/", get(get_agent_name))
         .layer(CorsLayer::permissive()); // CORS 支持
 
-    const ROUTERS: [&dyn BaseRouter; 7] = [
+    const ROUTERS: [&dyn BaseRouter; 9] = [
         &INFO_ROUTER,
         &UPDATE_PROCESS_ROUTER,
         &HEARTBEAT_ROUTER,
+        &PROCESSES_ROUTER,
         &METRICS_ROUTER,
+        &METRICS_SERIES_ROUTER,
         &METRICS_PUSH_ROUTER,
         &REGISTER_PROCESS_ROUTER,
         &UNREGISTER_PROCESS_ROUTER,
