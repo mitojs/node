@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, dev]
   pull_request:
-    branches: [master]
+    branches: [master, dev]
   workflow_dispatch:
 
 permissions:
@@ -15,6 +15,65 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  unit-and-quality:
+    name: Unit Tests, Coverage & Quality
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: agent
+      - run: pnpm install --frozen-lockfile
+      - name: Biome lint & format check
+        run: pnpm run lint
+      - name: Strict TypeScript typecheck
+        run: pnpm run typecheck
+      - name: Packaging, build-script & CI contract tests
+        run: |
+          pnpm run test:packaging
+          node --test agent/tests/build-script.test.cjs
+      - name: TypeScript unit tests with coverage thresholds
+        run: pnpm run test:coverage
+      - name: Rust Agent unit tests
+        run: cargo test --locked --manifest-path agent/Cargo.toml
+      - name: Publish coverage summary
+        if: always()
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const rows = [];
+            for (const [label, dir] of [["@mitojs/node-shared", "shared"], ["@mitojs/node", "node"], ["@mitojs/node-cli", "cli"]]) {
+              const file = `docs/reports/coverage/${dir}/coverage-summary.json`;
+              if (!fs.existsSync(file)) continue;
+              const t = JSON.parse(fs.readFileSync(file, "utf8")).total;
+              rows.push(`| \`${label}\` | ${t.lines.pct}% | ${t.statements.pct}% | ${t.functions.pct}% | ${t.branches.pct}% |`);
+            }
+            if (rows.length && process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
+                "### Unit Test Coverage Summary",
+                "",
+                "| Package | Lines | Statements | Functions | Branches |",
+                "| --- | ---: | ---: | ---: | ---: |",
+                ...rows,
+                ""
+              ].join("\n"));
+            }
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unit-coverage-report
+          path: docs/reports/coverage/
+
   validate:
     name: ${{ matrix.os }} / Node ${{ matrix.node }}
     strategy:
@@ -50,7 +109,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build current TypeScript and native Agent
         run: pnpm run build
-      - name: Unit tests, packaging integrity, Rust tests
+      - name: Cross-platform unit tests, packaging integrity, Rust tests
         run: |
           pnpm test
           node --test agent/tests/build-script.test.cjs
@@ -60,16 +119,8 @@ jobs:
         run: pnpm --filter @mitojs/node-cli exec vitest run --config vitest.e2e.config.ts
       - name: Clean tarball installation and real SDK/CLI smoke
         run: pnpm run pack:local --output docs/reports/implementation/packages-ci.json
-      - name: Unit test coverage
-        if: runner.os == 'Linux' && matrix.node == '22'
-        run: pnpm run test:coverage
-      - name: Biome
-        if: runner.os == 'Linux' && matrix.node == '22'
-        run: pnpm run lint
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: verification-${{ matrix.os }}-node-${{ matrix.node }}
-          path: |
-            docs/reports/coverage/
-            docs/reports/implementation/packages-ci.json
+          path: docs/reports/implementation/packages-ci.json

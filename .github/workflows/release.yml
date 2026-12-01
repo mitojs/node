@@ -85,8 +85,13 @@ jobs:
         run: node scripts/assemble-release-binaries.mjs --from release-binaries --to packages/node/binaries --commit '${{ github.sha }}'
       - name: Build and verify actual published artifacts
         run: |
+          pnpm run lint
+          pnpm run typecheck
           pnpm run build:ts
-          pnpm test
+          pnpm run test:packaging
+          node --test agent/tests/build-script.test.cjs
+          pnpm run test:coverage
+          pnpm --filter @mitojs/node-cli exec vitest run --config vitest.e2e.config.ts
           pnpm run pack:local --output docs/reports/implementation/packages-release.json --pack-destination release-packages
       - uses: actions/upload-artifact@v4
         with:

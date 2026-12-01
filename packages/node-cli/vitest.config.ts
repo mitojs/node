@@ -10,6 +10,12 @@ export default defineConfig({
 			include: ['src/**/*.ts', 'src/**/*.tsx'],
 			exclude: ['src/**/__test__/**'],
 			reportsDirectory: '../../docs/reports/coverage/cli',
+			thresholds: {
+				lines: 75,
+				statements: 75,
+				functions: 75,
+				branches: 60,
+			},
 		},
 	},
 })
