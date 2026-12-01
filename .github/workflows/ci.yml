@@ -32,11 +32,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: agent
+      - name: Install native Linux musl linker
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: pnpm install --frozen-lockfile
       - name: Biome lint & format check
         run: pnpm run lint
       - name: Strict TypeScript typecheck
         run: pnpm run typecheck
+      - name: Build native Rust Agent for binary integration tests
+        run: pnpm run build:rust
       - name: Packaging, build-script & CI contract tests
         run: |
           pnpm run test:packaging
