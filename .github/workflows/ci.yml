@@ -110,7 +110,15 @@ jobs:
       - name: Install native Linux musl linker
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - run: pnpm install --frozen-lockfile
+      - name: Install workspace dependencies
+        # 根仓库仅发布阶段使用的 devDependency (@changesets/cli@3) 要求 Node >= 22.11，
+        # Node 20.19.0 兼容验证矩阵跳过 devDependency 的 engine-strict 阻断，仍按 Node 20 实测构建与运行。
+        run: |
+          if [ "${{ matrix.node }}" = "20.19.0" ]; then
+            pnpm install --frozen-lockfile --config.engine-strict=false
+          else
+            pnpm install --frozen-lockfile
+          fi
       - name: Build current TypeScript and native Agent
         run: pnpm run build
       - name: Cross-platform unit tests, packaging integrity, Rust tests
