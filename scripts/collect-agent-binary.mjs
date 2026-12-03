@@ -22,7 +22,7 @@ try {
 	await chmod(join(destination, platform.filename), 0o755)
 	await writeFile(
 		join(destination, `${platform.target}.json`),
-		`${JSON.stringify({ ...platform, commit: values.commit, sha256: createHash('sha256').update(content).digest('hex') }, null, 2)}\n`
+		`${JSON.stringify({ ...platform, commit: values.commit, sha256: createHash('sha256').update(content).digest('hex') }, null, '\t')}\n`
 	)
 	process.stdout.write(`Collected ${platform.filename} from ${values.commit}\n`)
 } catch (error) {

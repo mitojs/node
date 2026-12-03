@@ -60,10 +60,12 @@ report.[0-9]*.json
 /diagnostics/
 /diagnosis/
 /release-packages/
+/release-binaries/
 /.mito-node/
 /recordings/
 # Rust builds replace release binaries atomically; interrupted copies are local.
 /packages/node/binaries/*.tmp.*
+/packages/node/binaries/manifest.json
 
 # Raw local validation evidence and machine-specific reports.
 # Keep reusable documentation and curated screenshots in docs/ instead.

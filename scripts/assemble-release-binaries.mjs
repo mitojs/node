@@ -33,7 +33,7 @@ try {
 	}
 	await writeFile(
 		join(destination, '.manifest.json.tmp'),
-		`${JSON.stringify({ version: 1, commit: values.commit, binaries }, null, 2)}\n`
+		`${JSON.stringify({ version: 1, commit: values.commit, binaries }, null, '\t')}\n`
 	)
 	await rename(join(destination, '.manifest.json.tmp'), join(destination, 'manifest.json'))
 	process.stdout.write(`Verified ${binaries.length} fresh release binaries from ${values.commit}\n`)

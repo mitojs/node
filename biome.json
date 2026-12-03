@@ -7,7 +7,13 @@
 		"defaultBranch": "master"
 	},
 	"files": {
-		"includes": ["**", "!docs/reports/**", "!.planning/**"]
+		"includes": [
+			"**",
+			"!docs/reports/**",
+			"!.planning/**",
+			"!release-binaries/**",
+			"!packages/node/binaries/manifest.json"
+		]
 	},
 	"formatter": {
 		"enabled": true,
