@@ -68,6 +68,11 @@ test('changesets-toolkit config and workspace privacy ensure only @mitojs/node a
 	const changesetConfig = JSON.parse(readFileSync(path.join(root, '.changeset/config.json'), 'utf8'))
 	assert.deepEqual(changesetConfig.changelog, ['changesets-toolkit/dist/changelog.js', {}])
 	assert.deepEqual(changesetConfig.commit, ['changesets-toolkit/dist/commit.js', {}])
+	assert.equal(
+		changesetConfig.format,
+		false,
+		'.changeset/config.json must disable @changesets/format auto-biome (upstream invokes @biomejs/biome instead of biome)'
+	)
 	assert.equal(changesetConfig.baseBranch, 'master')
 	assert.equal(changesetConfig.access, 'public')
 	for (const ignored of ['@mitojs/node-shared', '@mono/tsconfig', '@mono/react-19']) {
