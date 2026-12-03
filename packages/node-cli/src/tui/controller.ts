@@ -2,6 +2,7 @@ import type { OutputData } from '../core/types.js'
 import type { MetricsSeriesResponse, RegisteredProcessSummary } from '../services/agent-client.js'
 import type { PassiveInspectorSnapshot } from '../services/passive-inspector-sampler.js'
 import type { NodeProcess } from '../shared/command.js'
+import { getCliVersion } from '../shared/version.js'
 import type { AgentObservation, DashboardSample } from './model.js'
 import {
 	actions,
@@ -76,6 +77,7 @@ export interface ControllerDependencies {
 	pollInterval?: number
 	defaultDir?: string
 	initialChartStyle?: ChartStyle
+	cliVersion?: string
 }
 
 export type WorkspaceTab = 'overview' | 'cpu' | 'memory' | 'errors' | 'timers' | 'artifacts'
@@ -146,6 +148,7 @@ export interface TuiState {
 	paletteQuery?: string
 	paletteCursor?: number
 	paletteIndex?: number
+	cliVersion?: string
 }
 
 export class TuiController {
@@ -220,6 +223,7 @@ export class TuiController {
 			...this.state,
 			fields: initialFields,
 			fieldCursor: this.cursorEndFor(initialFields, 0),
+			cliVersion: dependencies.cliVersion ?? getCliVersion(),
 			...(dependencies.initialChartStyle ? { chartStyle: dependencies.initialChartStyle } : {}),
 		}
 	}

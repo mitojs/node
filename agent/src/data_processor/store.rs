@@ -100,6 +100,7 @@ pub struct ProcessStore {
     pub intervals: HashMap<String, u64>,
     pub truncated: TruncatedMetrics,
     pub series: ProcessSeries,
+    pub sdk_version: Option<String>,
 }
 
 #[derive(Debug)]
@@ -144,6 +145,7 @@ impl Store {
                 intervals: old.intervals.clone(),
                 truncated: old.truncated.clone(),
                 series: old.series.clone(),
+                sdk_version: old.sdk_version.clone(),
             };
             // 心跳证明错误监听仍存活，不伪造错误事件，也不修改历史事件时间。
             if value.latest_heartbeat_time.is_some()

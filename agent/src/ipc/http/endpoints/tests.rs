@@ -79,6 +79,7 @@ async fn test_update_process_start() {
             intervals: Default::default(),
             truncated: Default::default(),
             series: Default::default(),
+            sdk_version: None,
         },
     );
     let json = post_update_process("start").await;
@@ -100,6 +101,7 @@ async fn test_update_process_stop() {
             intervals: Default::default(),
             truncated: Default::default(),
             series: Default::default(),
+            sdk_version: None,
         },
     );
     let json = post_update_process("stop").await;
@@ -136,6 +138,7 @@ async fn test_heartbeat_updates_store() {
             intervals: Default::default(),
             truncated: Default::default(),
             series: Default::default(),
+            sdk_version: None,
         },
     );
 
@@ -199,6 +202,7 @@ async fn test_push_and_get_metrics() {
             intervals: Default::default(),
             truncated: Default::default(),
             series: Default::default(),
+            sdk_version: None,
         },
     );
     // 构建包含两个路由的 app
@@ -294,6 +298,7 @@ async fn metrics_include_subject_freshness_and_bounded_truncation() {
             intervals: [("CPU".into(), 1000)].into(),
             truncated: Default::default(),
             series: Default::default(),
+            sdk_version: None,
         },
     );
     PROCESS_MAP_STORE.update_metrics(&7, "CPU", serde_json::json!({"load": 2}));
@@ -337,6 +342,7 @@ async fn unregister_is_idempotent_and_cannot_remove_another_pid() {
                 intervals: Default::default(),
                 truncated: Default::default(),
                 series: Default::default(),
+                sdk_version: None,
             },
         );
     }
@@ -431,6 +437,7 @@ async fn accepts_sdk_timer_push_with_partial_truncation_metadata() {
             intervals: Default::default(),
             truncated: Default::default(),
             series: Default::default(),
+            sdk_version: None,
         },
     );
     let app = Router::new().route(
@@ -464,6 +471,7 @@ async fn test_list_processes_returns_sorted_summaries() {
                 intervals: [("CPU".into(), 1000)].into(),
                 truncated: Default::default(),
                 series: Default::default(),
+                sdk_version: None,
             },
         );
     }
@@ -520,6 +528,7 @@ async fn test_metrics_summary_omits_timers_and_keeps_counts_and_recent_errors() 
             intervals: Default::default(),
             truncated: Default::default(),
             series: Default::default(),
+            sdk_version: None,
         },
     );
     for idx in 0..10 {
@@ -572,6 +581,7 @@ async fn test_metrics_series_filters_by_window_and_since() {
             intervals: [("CPU".into(), 1000), ("Memory".into(), 1000)].into(),
             truncated: Default::default(),
             series: Default::default(),
+            sdk_version: None,
         },
     );
     let now_ms = std::time::SystemTime::now()
@@ -650,4 +660,65 @@ async fn test_metrics_series_filters_by_window_and_since() {
         serde_json::from_slice(&resp_inc.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(json_inc["cpu"].as_array().unwrap().len(), 1);
     assert_eq!(json_inc["cpu"][0]["load"], 30.0);
+}
+
+#[tokio::test]
+#[serial]
+async fn test_register_preserves_sdk_version_across_heartbeat_and_exposes_it() {
+    clear_store();
+    use super::register_process::REGISTER_PROCESS_ROUTER;
+    let app = Router::new()
+        .route(
+            REGISTER_PROCESS_ROUTER.get_path(),
+            (REGISTER_PROCESS_ROUTER.get_handler())(),
+        )
+        .route(
+            HEARTBEAT_ROUTER.get_path(),
+            (HEARTBEAT_ROUTER.get_handler())(),
+        )
+        .route(
+            METRICS_ROUTER.get_path(),
+            (METRICS_ROUTER.get_handler())(),
+        )
+        .route(
+            PROCESSES_ROUTER.get_path(),
+            (PROCESSES_ROUTER.get_handler())(),
+        );
+
+    let reg = Request::builder()
+        .method("POST")
+        .uri("/ipc/register_process")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            r#"{"pid":77,"subjects":["CPU"],"intervals":{"CPU":1000},"sdk_version":"0.0.2-beta.0"}"#,
+        ))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(reg).await.unwrap().status(), StatusCode::OK);
+
+    let hb = Request::builder()
+        .method("POST")
+        .uri("/heartbeat")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"process_id":77}"#))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(hb).await.unwrap().status(), StatusCode::OK);
+
+    let metrics_resp = app
+        .clone()
+        .oneshot(Request::builder().uri("/metrics/77?summary=true").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let metrics_json: serde_json::Value = serde_json::from_slice(
+        &metrics_resp.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    assert_eq!(metrics_json["sdk_version"], "0.0.2-beta.0");
+
+    let list_resp = app
+        .oneshot(Request::builder().uri("/processes").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let list_json: serde_json::Value =
+        serde_json::from_slice(&list_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(list_json["processes"][0]["sdk_version"], "0.0.2-beta.0");
 }

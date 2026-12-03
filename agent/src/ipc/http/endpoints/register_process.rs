@@ -42,6 +42,8 @@ struct RegisterProcessRequest {
     subjects: Vec<String>,
     #[serde(default)]
     intervals: std::collections::HashMap<String, u64>,
+    #[serde(default)]
+    sdk_version: Option<String>,
 }
 
 async fn register_process(
@@ -67,6 +69,10 @@ async fn register_process(
         updated_at.insert("JSError".to_string(), now_ms);
         payload.intervals.insert("JSError".to_string(), 30000);
     }
+    let sdk_version = payload
+        .sdk_version
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
     let mut data = PROCESS_MAP_STORE.get_data();
     data.insert(
         payload.pid,
@@ -78,6 +84,7 @@ async fn register_process(
             intervals: payload.intervals,
             truncated: Default::default(),
             series: Default::default(),
+            sdk_version,
         },
     );
 

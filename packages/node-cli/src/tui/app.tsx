@@ -1,6 +1,7 @@
 import { Box, Text, useApp, useInput, useStdout } from 'ink'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import stringWidth from 'string-width'
+import { formatVersionTag, getCliVersion } from '../shared/version.js'
 import type { TuiController, TuiState, WorkspaceTab } from './controller.js'
 import {
 	backspace,
@@ -936,25 +937,47 @@ export function TuiView({ state, columns, rows, now, noColor }: ViewProps) {
 	const footerRows = 1
 	const bodyRows = Math.max(6, usableRows - headerRows - footerRows)
 
-	// 顶部 Row 0：Observatory 状态栏（窄屏自动压缩 SDK/Agent 文案，确保 PID 与来源永不被裁切）
+	// 顶部 Row 0：Observatory 状态栏（始终展示 CLI 版本；连接 Agent 时额外展示 Agent 与 SDK 版本，窄屏自适应压缩）
 	const compactHeader = columns < 105
+	const tightBrand = columns < 132 && Boolean(sample?.agent)
+	const headerGap = compactHeader || tightBrand ? ' ' : '  '
 	const procPart = state.selected
-		? `${clip(processName(state.selected), compactHeader ? 16 : 28)} · PID ${state.selected.pid}`
+		? `${clip(processName(state.selected), compactHeader ? 16 : tightBrand ? 18 : 26)} · PID ${state.selected.pid}`
 		: '未选择进程'
-	const sdkPart = compactHeader ? (sample?.sdk ? '●SDK' : '○SDK') : sample?.sdk ? '● SDK 已注册' : '○ SDK 未确认'
+	const cliTag = formatVersionTag(state.cliVersion ?? getCliVersion()) ?? 'v0.0.1'
+	const sdkTag = formatVersionTag(sample?.sdkVersion)
+	const agentTag = formatVersionTag(sample?.agentVersion)
+	const cliPart = `CLI ${cliTag}`
 	const agentPart = compactHeader
 		? sample?.agent
-			? '●Agent'
+			? agentTag
+				? `●Agent ${agentTag}`
+				: '●Agent'
 			: '○Agent'
 		: sample?.agent
-			? '● Agent 已连接'
+			? agentTag
+				? `● Agent ${agentTag}`
+				: '● Agent 已连接'
 			: '○ Agent 未连接'
+	const sdkPart = sample?.agent
+		? compactHeader
+			? sdkTag
+				? `●SDK ${sdkTag}`
+				: sample.sdk
+					? '●SDK'
+					: undefined
+			: sdkTag
+				? `● SDK ${sdkTag}`
+				: sample.sdk
+					? '● SDK 已注册'
+					: undefined
+		: undefined
 	const sourcePart = `来源 ${sample?.source ?? '暂无数据'}`
 	const agePart = `${age === null ? '—' : `${(age / 1000).toFixed(1)}s`}${expired ? '(过期)' : ''}`
 	const winPart = `[${windowTag(state.windowMs ?? 60_000)}]`
 	const headerStatusSpans: Span[] = [
 		{
-			text: compactHeader ? ' ◆ mito-node ' : ' ◆ mito-node OBSERVATORY ',
+			text: compactHeader || tightBrand ? ' ◆ mito-node ' : ' ◆ mito-node OBSERVATORY ',
 			bg: !noColor ? tones.accent : undefined,
 			bold: true,
 		},
@@ -962,11 +985,12 @@ export function TuiView({ state, columns, rows, now, noColor }: ViewProps) {
 		{ text: procPart, bold: true },
 		{ text: ' ' },
 		{ text: winPart, tone: 'warning', bold: true },
-		{ text: compactHeader ? ' ' : '  ' },
-		{ text: sdkPart, tone: sample?.sdk ? 'good' : 'muted', bold: Boolean(sample?.sdk) },
-		{ text: compactHeader ? ' ' : '  ' },
-		{ text: agentPart, tone: sample?.agent ? 'accent' : 'muted' },
-		{ text: compactHeader ? ' ' : '  ' },
+		{ text: headerGap },
+		{ text: cliPart, tone: 'muted' },
+		{ text: headerGap },
+		{ text: agentPart, tone: sample?.agent ? 'accent' : 'muted', bold: Boolean(sample?.agent) },
+		...(sdkPart ? [{ text: headerGap }, { text: sdkPart, tone: 'good' as const, bold: true }] : []),
+		{ text: headerGap },
 		{ text: sourcePart, tone: 'muted' },
 		{ text: ' ' },
 		{ text: agePart, tone: expired ? 'warning' : 'muted' },

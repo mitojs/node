@@ -16,6 +16,8 @@ export interface ProcessInfo {
 	intervals: Record<string, number>
 	truncated: { errors: number; timers: number }
 	counts?: { errors: number; timers: number }
+	sdkVersion?: string
+	agentVersion?: string
 }
 
 export interface RegisteredProcessSummary {
@@ -24,6 +26,7 @@ export interface RegisteredProcessSummary {
 	intervals: Record<string, number>
 	updated_at: Record<string, number>
 	latest_heartbeat_time: number
+	sdk_version?: string
 	latest: {
 		cpu_load?: number
 		cpu_use_load?: number
@@ -74,6 +77,7 @@ const IDENTITY_CACHE_TTL_MS = 15_000
 export class AgentClient {
 	private baseUrls: string[]
 	private verifiedAt = 0
+	private agentVersion?: string
 
 	constructor(
 		port = Number(process.env.MITO_AGENT_TCP_PORT) || 16666,
@@ -94,15 +98,22 @@ export class AgentClient {
 			if (res?.name === 'mitojs-agent' && res.protocol_version === 1 && res.status === 'running') {
 				this.baseUrls = [baseUrl]
 				this.verifiedAt = Date.now()
+				this.agentVersion = typeof res.version === 'string' && res.version.trim() ? res.version.trim() : undefined
 				return true
 			}
 		}
 		this.verifiedAt = 0
+		this.agentVersion = undefined
 		return false
+	}
+
+	getAgentVersion(): string | undefined {
+		return this.agentVersion
 	}
 
 	invalidateIdentity(): void {
 		this.verifiedAt = 0
+		this.agentVersion = undefined
 	}
 
 	async getMetrics(pid: number, signal?: AbortSignal): Promise<MetricsData | null> {
@@ -117,6 +128,7 @@ export class AgentClient {
 		const res = await this.fetchFrom(this.baseUrls[0], `/metrics/${pid}${query}`, requestOptions.signal)
 		if (res === null) {
 			this.verifiedAt = 0
+			this.agentVersion = undefined
 			return null
 		}
 		if (!res.success) return null
@@ -129,6 +141,12 @@ export class AgentClient {
 		}
 		if (res.counts && typeof res.counts.errors === 'number' && typeof res.counts.timers === 'number') {
 			info.counts = { errors: res.counts.errors, timers: res.counts.timers }
+		}
+		if (typeof res.sdk_version === 'string' && res.sdk_version.trim()) {
+			info.sdkVersion = res.sdk_version.trim()
+		}
+		if (this.agentVersion) {
+			info.agentVersion = this.agentVersion
 		}
 		return info
 	}

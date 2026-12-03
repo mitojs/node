@@ -11,6 +11,7 @@
 			"**",
 			"!docs/reports/**",
 			"!.planning/**",
+			"!.changeset/pre.json",
 			"!release-binaries/**",
 			"!packages/node/binaries/manifest.json"
 		]

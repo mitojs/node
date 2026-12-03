@@ -169,4 +169,22 @@ describe('Agent HTTP client', () => {
 		// 老版 Agent 不支持 /series 时返回 404，应平稳降级返回 null
 		expect(await client.getSeries(999)).toBeNull()
 	})
+
+	it('captures Agent version from /info and SDK version from /metrics/:pid', async () => {
+		const { port } = await startAgent({
+			success: true,
+			data: snapshot,
+			registered_subjects: ['CPU', 'Memory'],
+			updated_at: { CPU: 1700000000000, Memory: 1700000000000 },
+			intervals: { CPU: 1000, Memory: 5000 },
+			truncated: { errors: 0, timers: 0 },
+			sdk_version: '0.0.2-beta.0',
+		})
+		const client = new AgentClient(port)
+		expect(await client.isAvailable()).toBe(true)
+		expect(client.getAgentVersion()).toBe('0.1.0')
+		const info = await client.getProcessInfo(12345)
+		expect(info?.agentVersion).toBe('0.1.0')
+		expect(info?.sdkVersion).toBe('0.0.2-beta.0')
+	})
 })

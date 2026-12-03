@@ -36,7 +36,24 @@ export function initOption(option?: MitoNodeOption) {
 	}
 	return merged
 }
+const SDK_VERSION: string | undefined = (() => {
+	try {
+		const pkg = require('../package.json') as { version?: unknown }
+		return typeof pkg?.version === 'string' && pkg.version.trim() ? pkg.version.trim() : undefined
+	} catch {
+		return undefined
+	}
+})()
+
 // 注册失败必须交还调用方回滚，不能继续宣布 SDK 启动成功。
 export function SyncToAgent(enabledSubjects: string[], intervals: Record<string, number> = {}, signal?: AbortSignal) {
-	return registerProcessToAgent({ pid: process.pid, subjects: enabledSubjects, intervals }, signal)
+	return registerProcessToAgent(
+		{
+			pid: process.pid,
+			subjects: enabledSubjects,
+			intervals,
+			...(SDK_VERSION ? { sdk_version: SDK_VERSION } : {}),
+		},
+		signal
+	)
 }

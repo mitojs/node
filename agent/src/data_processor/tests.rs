@@ -18,6 +18,7 @@ fn make_store_entry(heartbeat: u64) -> ProcessStore {
         intervals: Default::default(),
         truncated: Default::default(),
         series: Default::default(),
+        sdk_version: None,
     }
 }
 

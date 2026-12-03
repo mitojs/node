@@ -609,3 +609,66 @@ it('shows a saved Profile path and viewing guidance alongside a cleanup failure'
 	expect(screen).toContain('Load profile')
 	expect(screen).toContain('Profile saved but Inspector cleanup failed')
 })
+
+describe('header version indicators', () => {
+	it('replaces "SDK 未确认" with the current mito-cli version when Agent is disconnected', () => {
+		const ui = render(
+			<TuiView state={state({ cliVersion: '0.0.2-beta.0' })} columns={140} rows={36} now={10000} noColor />
+		)
+		const header = (ui.lastFrame() ?? '').split('\n')[0] ?? ''
+		expect(header).toContain('CLI v0.0.2-beta.0')
+		expect(header).toContain('○ Agent 未连接')
+		expect(header).not.toContain('SDK 未确认')
+		expect(stringWidth(header)).toBeLessThanOrEqual(140)
+	})
+
+	it('additionally displays Agent and SDK versions when connected to Agent', () => {
+		const connectedSample = {
+			...state().samples[0],
+			source: 'agent',
+			sdk: true,
+			agent: true,
+			sdkVersion: '0.0.2-beta.0',
+			agentVersion: '0.1.0',
+		}
+		for (const columns of [120, 160]) {
+			const ui = render(
+				<TuiView
+					state={state({ cliVersion: '0.0.2-beta.0', samples: [connectedSample] })}
+					columns={columns}
+					rows={36}
+					now={10000}
+					noColor
+				/>
+			)
+			const header = (ui.lastFrame() ?? '').split('\n')[0] ?? ''
+			expect(header).toContain('CLI v0.0.2-beta.0')
+			expect(header).toContain('● Agent v0.1.0')
+			expect(header).toContain('● SDK v0.0.2-beta.0')
+			expect(header).toContain('来源 agent')
+			expect(stringWidth(header)).toBeLessThanOrEqual(columns)
+		}
+	})
+
+	it('falls back gracefully when connected to an older Agent/SDK without version fields', () => {
+		const legacySample = {
+			...state().samples[0],
+			source: 'agent',
+			sdk: true,
+			agent: true,
+		}
+		const ui = render(
+			<TuiView
+				state={state({ cliVersion: '0.0.2-beta.0', samples: [legacySample] })}
+				columns={140}
+				rows={36}
+				now={10000}
+				noColor
+			/>
+		)
+		const header = (ui.lastFrame() ?? '').split('\n')[0] ?? ''
+		expect(header).toContain('CLI v0.0.2-beta.0')
+		expect(header).toContain('● Agent 已连接')
+		expect(header).toContain('● SDK 已注册')
+	})
+})

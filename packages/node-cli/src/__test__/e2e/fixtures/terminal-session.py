@@ -187,7 +187,11 @@ with tempfile.TemporaryDirectory(prefix="mito-terminal-test-") as directory:
         final = json.loads((evidence / "session.json").read_text())
         print(json.dumps({
             "autoSelected": auto_selected,
-            "sdk": "SDK 已注册" in observed and "Agent 已连接" in observed,
+            "sdk": (
+                bool(re.search(r"CLI v\d+\.\d+\.\d+", observed))
+                and bool(re.search(r"● Agent v\d+\.\d+\.\d+", observed))
+                and bool(re.search(r"● SDK v\d+\.\d+\.\d+", observed))
+            ),
             "errors": "最近错误 0" in observed,
             "timers": bool(re.search(r"活跃定时器 [1-9]\d*", observed)),
             "steadyBytes": len(steady),

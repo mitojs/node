@@ -58,6 +58,8 @@ struct MetricsResponse {
     intervals: HashMap<String, u64>,
     truncated: crate::data_processor::store::TruncatedMetrics,
     counts: MetricCounts,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sdk_version: Option<String>,
 }
 
 async fn get_metrics(
@@ -106,6 +108,7 @@ async fn get_metrics(
         intervals: store.map(|s| s.intervals.clone()).unwrap_or_default(),
         truncated: store.map(|s| s.truncated.clone()).unwrap_or_default(),
         counts,
+        sdk_version: store.and_then(|s| s.sdk_version.clone()),
     })
 }
 

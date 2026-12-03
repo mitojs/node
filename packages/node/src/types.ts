@@ -11,6 +11,7 @@ export interface RegisterProcessData {
 	pid: number
 	subjects: string[]
 	intervals?: Record<string, number>
+	sdk_version?: string
 }
 
 export interface IpcMessage {

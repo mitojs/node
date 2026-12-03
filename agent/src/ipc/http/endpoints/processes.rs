@@ -54,6 +54,8 @@ struct RegisteredProcessItem {
     intervals: HashMap<String, u64>,
     updated_at: HashMap<String, u64>,
     latest_heartbeat_time: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sdk_version: Option<String>,
     latest: LatestSummary,
 }
 
@@ -78,6 +80,7 @@ async fn list_processes() -> ResponseJson<ProcessesResponse> {
                 intervals: store.intervals.clone(),
                 updated_at: store.updated_at.clone(),
                 latest_heartbeat_time: store.latest_heartbeat_time,
+                sdk_version: store.sdk_version.clone(),
                 latest: LatestSummary {
                     cpu_load: cpu_point.map(|p| p.load),
                     cpu_use_load: cpu_point.map(|p| p.use_load),

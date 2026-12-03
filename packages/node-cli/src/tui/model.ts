@@ -38,6 +38,8 @@ export interface DashboardSample {
 	source: string
 	sdk: boolean
 	agent: boolean
+	sdkVersion?: string
+	agentVersion?: string
 	ageMs: number
 	stale: boolean
 	validUntil?: number
@@ -68,6 +70,8 @@ export interface AgentObservation {
 	intervals?: Record<string, number>
 	truncated?: Record<string, unknown>
 	counts?: { errors: number; timers: number }
+	sdkVersion?: string
+	agentVersion?: string
 }
 
 export interface Action {
@@ -284,6 +288,8 @@ export function buildSample(
 		source: sources.join('+') || '暂无数据',
 		sdk: Boolean(info?.registeredSubjects.length),
 		agent: Boolean(info),
+		...(info?.sdkVersion ? { sdkVersion: info.sdkVersion } : {}),
+		...(info?.agentVersion ? { agentVersion: info.agentVersion } : {}),
 		ageMs: Math.max(0, ...ages),
 		stale: agentMetrics.some((meta) => meta.stale),
 		validUntil: Math.min(

@@ -1,19 +1,13 @@
 #!/usr/bin/env node
-import { createRequire } from 'node:module'
 import { Command, CommanderError } from 'commander'
 import { registry } from './core/registry.js'
 import { registerBuiltinPlugins } from './plugins/index.js'
 import { executeDiagnostic } from './services/diagnostic-runner.js'
 import { createOutputFormatter, type OutputFormat } from './services/output-formatter.js'
+import { getCliVersion } from './shared/version.js'
 import type { ChartStyle } from './tui/trend.js'
 
-const pkgVersion: string = (() => {
-	try {
-		return createRequire(import.meta.url)('../package.json').version || '0.0.1'
-	} catch {
-		return '0.0.1'
-	}
-})()
+const pkgVersion = getCliVersion()
 
 const program = new Command()
 const formatFlagIndex = process.argv.indexOf('--format')

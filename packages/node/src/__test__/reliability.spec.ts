@@ -76,6 +76,8 @@ describe('reliable SDK boundary', () => {
 		const listeners = process.listenerCount('uncaughtExceptionMonitor')
 		client = new MitoNode()
 		await client.start()
+		const registerReq = requests.find((r) => r.url === '/ipc/register_process')
+		expect(registerReq?.body.sdk_version).toMatch(/^\d+\.\d+\.\d+/)
 		expect(global.setTimeout).not.toBe(timeout)
 		await client.destroy()
 		expect(global.setTimeout).toBe(timeout)
