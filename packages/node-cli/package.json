@@ -36,7 +36,6 @@
 		"test:coverage": "vitest run --coverage"
 	},
 	"dependencies": {
-		"@mitojs/node-shared": "workspace:*",
 		"commander": "^14.0.0",
 		"ink": "6.0.1",
 		"react": "19.1.0",
@@ -45,6 +44,7 @@
 		"ws": "^8.18.3"
 	},
 	"devDependencies": {
+		"@mitojs/node-shared": "workspace:*",
 		"@mono/tsconfig": "workspace:*",
 		"@types/ws": "^8.18.1",
 		"vite": "^8.0.0",

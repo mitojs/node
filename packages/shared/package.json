@@ -1,6 +1,7 @@
 {
 	"name": "@mitojs/node-shared",
 	"version": "0.0.1",
+	"private": true,
 	"main": "./dist/index.js",
 	"types": "./dist/index.d.ts",
 	"exports": {
@@ -45,12 +46,6 @@
 	},
 	"description": "Shared metric contracts and collection recipes for MitoJS Node",
 	"license": "MIT",
-	"files": [
-		"dist"
-	],
-	"publishConfig": {
-		"access": "public"
-	},
 	"engines": {
 		"node": "^20.19.0 || >=22.12.0"
 	}

@@ -1,19 +1,31 @@
-name: Assemble verified release packages
+name: Release NPM Package
 
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the verified tarballs to npm (package versions must already be updated)
+        description: Bump versions via Changesets, publish verified packages to npm, and create GitHub Releases (when false, only builds and verifies artifacts)
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      channel:
+        description: Release channel (stable or beta)
+        type: string
+        default: stable
+      publish:
+        description: Bump versions via Changesets, publish verified packages to npm, and create GitHub Releases
         type: boolean
         default: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   native:
     name: Fresh Agent / ${{ matrix.target }}
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -67,8 +79,17 @@ jobs:
   packages:
     needs: native
     runs-on: ubuntu-24.04
+    env:
+      # 复用 GITHUB_TOKEN；changesets-toolkit 直接将其作为 Authorization 请求头发送，需显式带 Bearer 前缀。
+      CHANGESET_READ_REPO_TOKEN: Bearer ${{ secrets.GITHUB_TOKEN }}
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # 避免 CI 中 changeset_version 自动提交版本 bump 时被本地 husky pre-commit 钩子干扰。
+      HUSKY: '0'
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -93,6 +114,27 @@ jobs:
           pnpm run test:coverage
           pnpm --filter @mitojs/node-cli exec vitest run --config vitest.e2e.config.ts
           pnpm run pack:local --output docs/reports/implementation/packages-release.json --pack-destination release-packages
+      - name: Verify npm access
+        if: inputs.publish
+        run: npm whoami
+      - name: Configure Git
+        if: inputs.publish
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git branch --set-upstream-to="origin/$GITHUB_REF_NAME" "$GITHUB_REF_NAME"
+      - name: Bump stable version
+        if: ${{ inputs.publish && inputs.channel != 'beta' && hashFiles('.changeset/*.md', '!.changeset/README.md', '.changeset/pre.json') != '' }}
+        run: pnpm changeset_version --git-push
+      - name: Bump beta version
+        if: ${{ inputs.publish && inputs.channel == 'beta' }}
+        run: pnpm changeset_version --beta --git-push
+      - name: Rebuild TypeScript outputs and re-verify bumped tarballs
+        if: inputs.publish
+        run: |
+          pnpm run build:ts
+          rm -rf release-packages
+          pnpm run pack:local --output docs/reports/implementation/packages-release.json --pack-destination release-packages
       - uses: actions/upload-artifact@v4
         with:
           name: verified-npm-packages
@@ -101,11 +143,9 @@ jobs:
             packages/node/binaries/manifest.json
             docs/reports/implementation/packages-release.json
           if-no-files-found: error
-      - name: Publish verified tarballs in dependency order
+      - name: Publish packages and update GitHub Releases
         if: inputs.publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          pnpm publish release-packages/mitojs-node-shared-*.tgz --access public --no-git-checks
-          pnpm publish release-packages/mitojs-node-[0-9]*.tgz --access public --no-git-checks
-          pnpm publish release-packages/mitojs-node-cli-*.tgz --access public --no-git-checks
+        uses: changesets/action/publish@v2
+        with:
+          script: pnpm changeset_publish
+          github-token: ${{ secrets.GITHUB_TOKEN }}

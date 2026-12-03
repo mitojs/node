@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -51,7 +52,9 @@ async function command(name, executable, args, cwd = project) {
 }
 async function pnpm(name, args, cwd = root) {
 	assert(packageManager, 'Run this script through pnpm run pack:local so the pinned package manager is used')
-	return command(name, process.execPath, [packageManager, ...args], cwd)
+	// 兼容 standalone @pnpm/exe 原生二进制与 JS 脚本两种 npm_execpath 形态。
+	if (/\.[cm]?js$/i.test(packageManager)) return command(name, process.execPath, [packageManager, ...args], cwd)
+	return command(name, packageManager, args, cwd)
 }
 function checked(name, details) {
 	report.checks.push({ name, success: true, details })
@@ -202,10 +205,10 @@ try {
 			packageManager: 'pnpm@10.33.0',
 		})
 	)
-	for (const name of ['@mitojs/node-shared', '@mitojs/node', '@mitojs/node-cli'])
-		await pnpm(`pack ${name}`, ['--filter', name, 'pack', '--pack-destination', tarballs])
+	const publishable = ['@mitojs/node', '@mitojs/node-cli']
+	for (const name of publishable) await pnpm(`pack ${name}`, ['--filter', name, 'pack', '--pack-destination', tarballs])
 	const archives = (await readdir(tarballs)).filter((name) => name.endsWith('.tgz')).sort()
-	assert.equal(archives.length, 3)
+	assert.equal(archives.length, publishable.length)
 	for (const name of archives)
 		report.packages.push({
 			filename: name,
@@ -240,7 +243,12 @@ try {
 		],
 		project
 	)
-	for (const name of ['@mitojs/node-shared', '@mitojs/node', '@mitojs/node-cli']) {
+	const sharedInstalled = await access(join(project, 'node_modules/@mitojs/node-shared')).then(
+		() => true,
+		() => false
+	)
+	assert.equal(sharedInstalled, false, 'Private @mitojs/node-shared must not be installed in consumer node_modules')
+	for (const name of publishable) {
 		const pkg = JSON.parse(await readFile(join(project, 'node_modules', name, 'package.json'), 'utf8'))
 		assert(
 			Object.values({
@@ -251,6 +259,13 @@ try {
 			}).every((version) => !String(version).startsWith('workspace:')),
 			`${name} tarball retains a workspace reference`
 		)
+		for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+			assert.equal(
+				pkg[field]?.['@mitojs/node-shared'],
+				undefined,
+				`${name} tarball must not declare private @mitojs/node-shared in ${field}`
+			)
+		}
 		checked(`${name}: tarball dependencies are publishable`, {
 			version: pkg.version,
 			main: pkg.main,
@@ -261,15 +276,47 @@ try {
 	await command('ESM imports from installed tarballs', runtime, [
 		'--input-type=module',
 		'--eval',
-		"import assert from 'node:assert/strict';import {MitoNode} from '@mitojs/node';import {executeDiagnostic,HistoryStore} from '@mitojs/node-cli';import {SubjectNames} from '@mitojs/node-shared/constants';import {collectMemoryMetrics} from '@mitojs/node-shared/recipes';assert.equal(typeof MitoNode,'function');assert.equal(typeof executeDiagnostic,'function');assert.equal(typeof HistoryStore,'function');assert.equal(SubjectNames.CPU,'CPU');assert(collectMemoryMetrics().memory.rss>0);console.log('ESM imports passed')",
+		"import assert from 'node:assert/strict';import {MitoNode,CPUSubject,MemorySubject,EventLoopDelaySubject} from '@mitojs/node';import {executeDiagnostic,HistoryStore} from '@mitojs/node-cli';assert.equal(typeof MitoNode,'function');assert.equal(typeof CPUSubject,'function');assert.equal(typeof MemorySubject,'function');assert.equal(typeof EventLoopDelaySubject,'function');assert.equal(typeof executeDiagnostic,'function');assert.equal(typeof HistoryStore,'function');console.log('ESM imports passed')",
 	])
-	checked('ESM installed imports', ['SDK', 'CLI', 'shared/constants', 'shared/recipes'])
+	checked('ESM installed imports', ['SDK', 'CLI'])
 	await command('CJS requires from installed tarballs', runtime, [
 		'--input-type=commonjs',
 		'--eval',
-		"const assert=require('node:assert/strict');const {MitoNode}=require('@mitojs/node');const {executeDiagnostic,HistoryStore}=require('@mitojs/node-cli');const {SubjectNames}=require('@mitojs/node-shared/constants');const {collectMemoryMetrics}=require('@mitojs/node-shared/recipes');assert.equal(typeof MitoNode,'function');assert.equal(typeof executeDiagnostic,'function');assert.equal(typeof HistoryStore,'function');assert.equal(SubjectNames.CPU,'CPU');assert(collectMemoryMetrics().memory.rss>0);console.log('CJS requires passed')",
+		"const assert=require('node:assert/strict');const {MitoNode,CPUSubject,MemorySubject,EventLoopDelaySubject}=require('@mitojs/node');const {executeDiagnostic,HistoryStore}=require('@mitojs/node-cli');assert.equal(typeof MitoNode,'function');assert.equal(typeof CPUSubject,'function');assert.equal(typeof MemorySubject,'function');assert.equal(typeof EventLoopDelaySubject,'function');assert.equal(typeof executeDiagnostic,'function');assert.equal(typeof HistoryStore,'function');console.log('CJS requires passed')",
 	])
-	checked('CJS installed requires', ['SDK', 'CLI', 'shared/constants', 'shared/recipes'])
+	checked('CJS installed requires', ['SDK', 'CLI'])
+	// 验证外部 TypeScript 消费方在未安装私有 @mitojs/node-shared 时可完整解析 SDK/CLI 类型声明。
+	const require = createRequire(import.meta.url)
+	const tsc = join(dirname(require.resolve('typescript/package.json')), 'lib/tsc.js')
+	await writeFile(
+		join(project, 'consumer.ts'),
+		[
+			"import { CPUSubject, EventLoopDelaySubject, MemorySubject, MitoNode } from '@mitojs/node'",
+			"import { executeDiagnostic, HistoryStore } from '@mitojs/node-cli'",
+			'const client: MitoNode = new MitoNode()',
+			'const cpu = new CPUSubject()',
+			'const memory = new MemorySubject()',
+			'const eventLoop = new EventLoopDelaySubject()',
+			'const history = new HistoryStore()',
+			'void [client, cpu.getSubjectName(), memory.getSubjectName(), eventLoop.getSubjectName(), history, executeDiagnostic]',
+			'',
+		].join('\n')
+	)
+	await command('TypeScript consumer declaration check', runtime, [
+		tsc,
+		'--noEmit',
+		'--strict',
+		'--target',
+		'ES2022',
+		'--module',
+		'Node16',
+		'--moduleResolution',
+		'Node16',
+		'--typeRoots',
+		join(root, 'node_modules/@types'),
+		'consumer.ts',
+	])
+	checked('TypeScript installed declarations', ['SDK', 'CLI'])
 	const help = await command('installed CLI --help', runtime, ['node_modules/@mitojs/node-cli/dist/cli.mjs', '--help'])
 	assert(help.includes('diagnose') && help.includes('history') && help.includes('--interactive'))
 	checked('CLI executable help', 'diagnose/history/interactive available')

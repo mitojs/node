@@ -29,7 +29,7 @@
 		"lint": "biome check .",
 		"format": "biome check --write .",
 		"check": "pnpm run lint && pnpm run typecheck && pnpm test && pnpm run build:ts && pnpm run build:rust:check",
-		"test:packaging": "node --test scripts/tests/release-binaries.test.mjs scripts/tests/fresh-build.test.mjs scripts/tests/ci-workflow.test.mjs scripts/benchmark-sdk.spec.cjs",
+		"test:packaging": "node --test scripts/tests/release-binaries.test.mjs scripts/tests/fresh-build.test.mjs scripts/tests/inline-shared.test.mjs scripts/tests/ci-workflow.test.mjs scripts/benchmark-sdk.spec.cjs",
 		"test:package": "pnpm run build && pnpm run pack:local",
 		"pack:local": "node scripts/package-smoke.mjs"
 	},
@@ -40,7 +40,7 @@
 	"author": "cjinhuo",
 	"devDependencies": {
 		"@biomejs/biome": "^2.0.6",
-		"@changesets/cli": "^2.29.5",
+		"@changesets/cli": "^3.1.0",
 		"@commitlint/config-conventional": "^19.2.2",
 		"@mono/tsconfig": "workspace:^",
 		"@types/debug": "^4.1.12",
@@ -48,6 +48,7 @@
 		"@types/node": "^22.15.30",
 		"@vitest/coverage-v8": "4.1.8",
 		"chalk": "^5.3.0",
+		"changesets-toolkit": "^0.1.0",
 		"consola": "^3.2.3",
 		"czg": "^1.12.0",
 		"debug": "^4.3.6",

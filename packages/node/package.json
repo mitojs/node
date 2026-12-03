@@ -26,7 +26,7 @@
 		"binaries/manifest.json"
 	],
 	"scripts": {
-		"esm": "node ../../scripts/build-tsc.mjs .",
+		"esm": "node ../../scripts/build-tsc.mjs . && node ../../scripts/inline-shared.mjs .",
 		"watch:esm": "tsc -b ./tsconfig.json --watch",
 		"test": "vitest run",
 		"build:rust": "cd ../../agent && ./build.sh",
@@ -34,11 +34,11 @@
 		"test:coverage": "vitest run --coverage"
 	},
 	"devDependencies": {
+		"@mitojs/node-shared": "workspace:*",
 		"@mono/tsconfig": "workspace:*",
 		"vitest": "^4.1.8"
 	},
 	"dependencies": {
-		"@mitojs/node-shared": "workspace:*",
 		"deepmerge": "^4.3.1",
 		"rxjs": "^7.8.2"
 	},

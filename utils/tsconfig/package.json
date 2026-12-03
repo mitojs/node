@@ -1,5 +1,6 @@
 {
 	"name": "@mono/tsconfig",
+	"private": true,
 	"description": "pnpm's TypeScript configuration",
 	"version": "0.0.1",
 	"author": {

@@ -18,10 +18,10 @@ test('CI workflow enforces unit tests, coverage thresholds, strict typecheck, Ru
 	assert.match(ci, /GITHUB_STEP_SUMMARY/)
 })
 
-test('release workflow gates npm publish on lint, typecheck, unit tests, coverage, Rust tests, and E2E', () => {
+test('release workflow gates Changesets publish and GitHub Release on full verification', () => {
 	const release = readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8')
-	const publishIdx = release.indexOf('pnpm publish')
-	assert.ok(publishIdx > 0, 'release workflow must retain npm publish step')
+	const publishIdx = release.indexOf('changesets/action/publish@v2')
+	assert.ok(publishIdx > 0, 'release workflow must publish via changesets/action/publish@v2')
 	const beforePublish = release.slice(0, publishIdx)
 	for (const required of [
 		'cargo test --locked',
@@ -31,9 +31,80 @@ test('release workflow gates npm publish on lint, typecheck, unit tests, coverag
 		'pnpm run test:coverage',
 		'node --test agent/tests/build-script.test.cjs',
 		'vitest.e2e.config.ts',
+		'pnpm run pack:local',
+		'fetch-depth: 0',
+		'pnpm changeset_version --git-push',
+		'pnpm changeset_version --beta --git-push',
 	]) {
 		assert.ok(beforePublish.includes(required), `release.yml must run "${required}" before npm publish`)
 	}
+	assert.match(
+		release,
+		/contents:\s*write/,
+		'release.yml must grant contents: write for version push and GitHub Releases'
+	)
+	assert.match(
+		release,
+		/CHANGESET_READ_REPO_TOKEN:\s*Bearer \$\{\{\s*secrets\.GITHUB_TOKEN\s*\}\}/,
+		'release.yml must reuse secrets.GITHUB_TOKEN with Bearer prefix for changesets-toolkit author lookup'
+	)
+	const publishSection = release.slice(publishIdx)
+	assert.match(publishSection, /script:\s*pnpm changeset_publish/)
+	assert.match(publishSection, /github-token:\s*\$\{\{\s*secrets\.GITHUB_TOKEN\s*\}\}/)
+	assert.doesNotMatch(
+		publishSection,
+		/mitojs-node-shared/,
+		'release.yml must not publish private package @mitojs/node-shared'
+	)
+
+	const beta = readFileSync(path.join(root, '.github/workflows/release-beta.yml'), 'utf8')
+	assert.match(beta, /contents:\s*write/)
+	assert.match(beta, /uses:\s*\.\/\.github\/workflows\/release\.yml/)
+	assert.match(beta, /channel:\s*beta/)
+	assert.match(beta, /secrets:\s*inherit/)
+})
+
+test('changesets-toolkit config and workspace privacy ensure only @mitojs/node and @mitojs/node-cli are publishable', () => {
+	const changesetConfig = JSON.parse(readFileSync(path.join(root, '.changeset/config.json'), 'utf8'))
+	assert.deepEqual(changesetConfig.changelog, ['changesets-toolkit/dist/changelog.js', {}])
+	assert.deepEqual(changesetConfig.commit, ['changesets-toolkit/dist/commit.js', {}])
+	assert.equal(changesetConfig.baseBranch, 'master')
+	assert.equal(changesetConfig.access, 'public')
+	for (const ignored of ['@mitojs/node-shared', '@mono/tsconfig', '@mono/react-19']) {
+		assert.ok(
+			Array.isArray(changesetConfig.ignore) && changesetConfig.ignore.includes(ignored),
+			`.changeset/config.json must ignore internal package ${ignored}`
+		)
+	}
+
+	for (const rel of ['packages/shared/package.json', 'utils/tsconfig/package.json', 'app/react-19/package.json']) {
+		const pkg = JSON.parse(readFileSync(path.join(root, rel), 'utf8'))
+		assert.equal(pkg.private, true, `${rel} must be marked private so changeset publish skips it`)
+		assert.equal(pkg.publishConfig, undefined, `private ${rel} must not declare publishConfig`)
+	}
+
+	for (const rel of ['packages/node/package.json', 'packages/node-cli/package.json']) {
+		const pkg = JSON.parse(readFileSync(path.join(root, rel), 'utf8'))
+		assert.notEqual(pkg.private, true, `${rel} must remain publishable`)
+		for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
+			assert.equal(
+				pkg[field]?.['@mitojs/node-shared'],
+				undefined,
+				`${rel} must not list private @mitojs/node-shared in ${field}`
+			)
+		}
+		assert.ok(
+			pkg.devDependencies?.['@mitojs/node-shared'],
+			`${rel} should retain @mitojs/node-shared in devDependencies for workspace builds and tests`
+		)
+	}
+
+	const commitlint = readFileSync(path.join(root, 'commitlint.config.js'), 'utf8')
+	assert.match(
+		commitlint,
+		/'changeset'/,
+		'commitlint.config.js must allow the changeset scope used by changesets-toolkit'
+	)
 })
 
 test('all workspace packages declare non-zero Vitest coverage thresholds', () => {

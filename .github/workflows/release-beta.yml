@@ -1,0 +1,20 @@
+name: Release Beta NPM Package
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Bump beta versions via Changesets, publish verified beta packages to npm, and create GitHub Prereleases (when false, only builds and verifies artifacts)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release-beta:
+    uses: ./.github/workflows/release.yml
+    with:
+      channel: beta
+      publish: ${{ inputs.publish }}
+    secrets: inherit
