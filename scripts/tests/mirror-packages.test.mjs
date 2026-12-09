@@ -40,43 +40,76 @@ function registries(existing, upstream = source) {
 	}
 }
 
-test('publishes the exact upstream tarball once across retries', () => {
+test('publishes the exact upstream tarball once across retries', async () => {
 	const { npm, writes } = registries(null)
-	mirrorPackage(manifest, 'latest', npm)
-	mirrorPackage(manifest, 'latest', npm)
+	await mirrorPackage(manifest, 'latest', npm)
+	await mirrorPackage(manifest, 'latest', npm)
 	assert.deepEqual(
 		writes.map(([command]) => command),
 		['publish']
 	)
 })
 
-test('repairs the tag on an existing identical version even if only its shasum is available', () => {
+test('repairs the tag on an existing identical version even if only its shasum is available', async () => {
 	const existing = { ...source, dist: { shasum: '123' }, 'dist-tags': { latest: '0.0.1' } }
 	const { npm, writes } = registries(existing)
-	mirrorPackage(manifest, 'latest', npm)
+	await mirrorPackage(manifest, 'latest', npm)
 	assert.deepEqual(writes, [['dist-tag', 'add', spec, 'latest']])
 })
 
-test('an immutable version with different bytes fails before either publish or retag', () => {
+test('an immutable version with different bytes fails before either publish or retag', async () => {
 	const { npm, writes } = registries({ ...source, dist: { integrity: 'sha512-other', shasum: '123' } })
-	assert.throws(() => mirrorPackage(manifest, 'latest', npm), /checksum/i)
+	await assert.rejects(async () => mirrorPackage(manifest, 'latest', npm), /checksum/i)
 	assert.deepEqual(writes, [])
 })
 
-test('a failed permissions check is never treated as a new package', () => {
+test('a failed permissions check is never treated as a new package', async () => {
 	const { npm, writes } = registries(Object.assign(new Error('Access denied'), { code: 'E403' }))
-	assert.throws(() => mirrorPackage(manifest, 'latest', npm), /Access denied/)
+	await assert.rejects(async () => mirrorPackage(manifest, 'latest', npm), /Access denied/)
 	assert.deepEqual(writes, [])
 })
 
-test('a stale checkout cannot move the upstream channel backwards', () => {
+test('a stale checkout cannot move the upstream channel backwards', async () => {
 	const { npm, writes } = registries(null, { ...source, 'dist-tags': { latest: '0.0.3' } })
-	assert.throws(() => mirrorPackage(manifest, 'latest', npm), /latest/)
+	await assert.rejects(async () => mirrorPackage(manifest, 'latest', npm, () => {}), /latest/)
 	assert.deepEqual(writes, [])
 })
 
-test('a single-package beta cannot tag its stable sibling or promote a prerelease to latest', () => {
+test('a single-package beta cannot tag its stable sibling or promote a prerelease to latest', async () => {
 	const unexpected = () => assert.fail('contacted the registry for a version outside the selected channel')
-	mirrorPackage(manifest, 'beta', unexpected)
-	mirrorPackage({ ...manifest, version: '0.0.2-beta.1' }, 'latest', unexpected)
+	await mirrorPackage(manifest, 'beta', unexpected)
+	await mirrorPackage({ ...manifest, version: '0.0.2-beta.1' }, 'latest', unexpected)
+})
+
+test('waits for npm and GitHub version and tag propagation without repeating any write', async () => {
+	const { npm, writes } = registries(null)
+	const missed = () => {
+		throw Object.assign(new Error('No match found for version 0.0.2'), { code: 'E404' })
+	}
+	const stale = { ...source, 'dist-tags': { latest: '0.0.1' } }
+	const upstreamViews = [missed, () => stale]
+	const mirrorViews = [missed, missed, () => stale]
+	const delays = []
+	const delayed = (registry, command, ...args) => {
+		const views = registry === npmjs ? upstreamViews : mirrorViews
+		if (command === 'view' && views.length) return views.shift()()
+		return npm(registry, command, ...args)
+	}
+	await mirrorPackage(manifest, 'latest', delayed, (ms) => delays.push(ms))
+	assert.equal(delays.length, 4)
+	assert.ok(delays.every((ms) => ms > 0))
+	assert.deepEqual(
+		writes.map(([command]) => command),
+		['publish']
+	)
+})
+
+test('does not retry upstream permission errors', async () => {
+	const denied = () => {
+		throw Object.assign(new Error('Access denied'), { code: 'E403' })
+	}
+	await assert.rejects(
+		async () => mirrorPackage(manifest, 'latest', denied, () => assert.fail('retried E403')),
+		/Access denied/
+	)
 })

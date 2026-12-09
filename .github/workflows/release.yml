@@ -86,7 +86,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-      packages: write
+    outputs:
+      release_commit: ${{ steps.version.outputs.commit }}
     env:
       # 复用 GITHUB_TOKEN；changesets-toolkit 直接将其作为 Authorization 请求头发送，需显式带 Bearer 前缀。
       CHANGESET_READ_REPO_TOKEN: Bearer ${{ secrets.GITHUB_TOKEN }}
@@ -157,8 +158,28 @@ jobs:
         with:
           script: pnpm changeset_publish
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Mirror npm tarballs to GitHub Packages
+      - name: Record the versioned source for the mirror
         if: inputs.publish
+        id: version
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  mirror:
+    needs: packages
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Changesets may have committed new package versions after the workflow started.
+          ref: ${{ needs.packages.outputs.release_commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Mirror npm tarballs to GitHub Packages
         env:
           GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/github-packages.npmrc
@@ -168,7 +189,6 @@ jobs:
           echo '//npm.pkg.github.com/:_authToken=${GITHUB_PACKAGES_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
           node scripts/mirror-packages.mjs "$RELEASE_TAG"
       - name: Verify package links on GitHub
-        if: inputs.publish
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
