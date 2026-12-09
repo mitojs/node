@@ -113,3 +113,23 @@ test('does not retry upstream permission errors', async () => {
 		/Access denied/
 	)
 })
+
+test('retries a temporarily unavailable upstream tarball before the single publish', async () => {
+	const { npm, writes } = registries(null)
+	let downloads = 0
+	const delays = []
+	const delayedTarball = (registry, command, ...args) => {
+		if (registry === npmjs && command === 'pack' && ++downloads === 1) {
+			throw Object.assign(new Error('tarball not found'), { code: 'E404' })
+		}
+		return npm(registry, command, ...args)
+	}
+	await mirrorPackage(manifest, 'latest', delayedTarball, (ms) => delays.push(ms))
+	await mirrorPackage(manifest, 'latest', delayedTarball, (ms) => delays.push(ms))
+	assert.equal(downloads, 2)
+	assert.equal(delays.length, 1)
+	assert.deepEqual(
+		writes.map(([command]) => command),
+		['publish']
+	)
+})

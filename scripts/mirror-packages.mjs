@@ -14,6 +14,24 @@ function verifyChecksum(spec, source, mirror) {
 	if (!source[field] || source[field] !== mirror[field]) throw new Error(`Tarball checksum mismatch for ${spec}`)
 }
 
+function readIfAvailable(read) {
+	try {
+		return read()
+	} catch (error) {
+		if (error.code !== 'E404') throw error
+	}
+}
+
+async function waitForRead(read, description, wait) {
+	// CDN 对元数据、dist-tag 和 tarball 分开缓存。只重试读取，不会重复执行 publish 或 dist-tag add。
+	for (const ms of [0, 1000, 2000, 4000, 8000, 16000, 30000, 60000, 60000, 60000, 60000]) {
+		if (ms) await wait(ms)
+		const value = readIfAvailable(read)
+		if (value !== undefined) return value
+	}
+	throw new Error(`Timed out waiting for ${description}`)
+}
+
 // 用 npm 线上已发布的同一份 tarball 创建镜像；重跑时复用已有版本并补齐 dist-tag。
 export async function mirrorPackage({ name, version }, tag, npm, wait = delay) {
 	if (!['latest', 'beta'].includes(tag)) throw new Error('Expected release tag latest or beta')
@@ -21,25 +39,20 @@ export async function mirrorPackage({ name, version }, tag, npm, wait = delay) {
 	if (!matchesChannel) return
 
 	const spec = `${name}@${version}`
-	const view = (registry) => {
-		try {
-			return npm(registry, 'view', spec, 'version', 'dist', 'dist-tags')
-		} catch (error) {
-			if (error.code !== 'E404') throw error
-		}
-	}
-	const waitForTag = async (registry, expectedDist) => {
-		// 新版本与 dist-tag 的 CDN 可见时间可能不同；仅重试只读查询，最多等待约五分钟。
-		for (const ms of [0, 1000, 2000, 4000, 8000, 16000, 30000, 60000, 60000, 60000, 60000]) {
-			if (ms) await wait(ms)
-			const value = view(registry)
-			if (value && expectedDist) verifyChecksum(spec, expectedDist, value.dist)
-			if (value?.['dist-tags']?.[tag] === version) return value
-		}
-		throw new Error(`Timed out waiting for ${name}@${tag} to point to ${version} on ${registry}`)
-	}
+	const view = (registry) => npm(registry, 'view', spec, 'version', 'dist', 'dist-tags')
+	const waitForTag = (registry, expectedDist) =>
+		waitForRead(
+			() => {
+				const value = view(registry)
+				if (expectedDist) verifyChecksum(spec, expectedDist, value.dist)
+				if (value['dist-tags']?.[tag] === version) return value
+			},
+			`${name}@${tag} to point to ${version} on ${registry}`,
+			wait
+		)
+
 	const upstream = await waitForTag(npmjs)
-	const existing = view(github)
+	const existing = readIfAvailable(() => view(github))
 	if (existing) {
 		verifyChecksum(spec, upstream.dist, existing.dist)
 		if (existing['dist-tags'][tag] !== version) {
@@ -47,7 +60,11 @@ export async function mirrorPackage({ name, version }, tag, npm, wait = delay) {
 			await waitForTag(github, upstream.dist)
 		}
 	} else {
-		const [tarball] = npm(npmjs, 'pack', spec, '--ignore-scripts')
+		const [tarball] = await waitForRead(
+			() => npm(npmjs, 'pack', spec, '--ignore-scripts'),
+			`tarball for ${spec} on ${npmjs}`,
+			wait
+		)
 		verifyChecksum(spec, upstream.dist, tarball)
 		npm(github, 'publish', tarball.filename, `--tag=${tag}`, '--access=public', '--ignore-scripts')
 		await waitForTag(github, upstream.dist)
