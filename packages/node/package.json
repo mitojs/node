@@ -4,6 +4,11 @@
 	"description": "@mitojs/node",
 	"author": "cjinhuo",
 	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/mitojs/node.git",
+		"directory": "packages/node"
+	},
 	"main": "dist/index.js",
 	"types": "dist/index.d.ts",
 	"publishConfig": {

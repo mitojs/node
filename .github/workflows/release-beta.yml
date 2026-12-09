@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Bump beta versions via Changesets, publish verified beta packages to npm, and create GitHub Prereleases (when false, only builds and verifies artifacts)
+        description: Publish beta to npm and GitHub Packages and create GitHub Prereleases (when false, only build and verify)
         type: boolean
         default: false
 
 permissions:
   contents: write
+  packages: write
 
 jobs:
   release-beta:

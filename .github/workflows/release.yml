@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Bump versions via Changesets, publish verified packages to npm, and create GitHub Releases (when false, only builds and verifies artifacts)
+        description: Publish to npm and GitHub Packages and create GitHub Releases (when false, only build and verify)
         type: boolean
         default: false
   workflow_call:
@@ -14,12 +14,17 @@ on:
         type: string
         default: stable
       publish:
-        description: Bump versions via Changesets, publish verified packages to npm, and create GitHub Releases
+        description: Publish to npm and GitHub Packages and create GitHub Releases
         type: boolean
         default: false
 
 permissions:
-  contents: write
+  contents: read
+
+# Stable and beta update the same branch and package tags.
+concurrency:
+  group: ${{ inputs.publish && 'publish-node-packages' || github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   native:
@@ -79,6 +84,9 @@ jobs:
   packages:
     needs: native
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
     env:
       # 复用 GITHUB_TOKEN；changesets-toolkit 直接将其作为 Authorization 请求头发送，需显式带 Bearer 前缀。
       CHANGESET_READ_REPO_TOKEN: Bearer ${{ secrets.GITHUB_TOKEN }}
@@ -149,3 +157,24 @@ jobs:
         with:
           script: pnpm changeset_publish
           github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Mirror npm tarballs to GitHub Packages
+        if: inputs.publish
+        env:
+          GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/github-packages.npmrc
+          RELEASE_TAG: ${{ inputs.channel == 'beta' && 'beta' || 'latest' }}
+        run: |
+          # Only the GitHub registry receives the workflow token. Keep npmjs as the source registry.
+          echo '//npm.pkg.github.com/:_authToken=${GITHUB_PACKAGES_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
+          node scripts/mirror-packages.mjs "$RELEASE_TAG"
+      - name: Verify package links on GitHub
+        if: inputs.publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for package in node node-cli; do
+            gh api "/orgs/${GITHUB_REPOSITORY_OWNER}/packages/npm/$package" | jq -er --arg repo "$GITHUB_REPOSITORY" '
+              select(.repository.full_name == $repo) | "- [\(.name)](\(.html_url)) · \(.visibility)"
+            ' | tee -a "$GITHUB_STEP_SUMMARY"
+          done

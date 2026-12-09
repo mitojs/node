@@ -64,6 +64,24 @@ test('release workflow gates Changesets publish and GitHub Release on full verif
 	assert.match(beta, /secrets:\s*inherit/)
 })
 
+test('every npm release mirrors its channel to GitHub Packages and links both packages to this repository', () => {
+	const workflow = (file) => readFileSync(path.join(root, '.github/workflows', file), 'utf8')
+	const release = workflow('release.yml')
+	const mirror = release.indexOf('node scripts/mirror-packages.mjs')
+	assert.ok(mirror > release.indexOf('uses: changesets/action/publish@v2'), 'mirror after publishing to npm')
+	const mirrorStep = release.slice(release.lastIndexOf('- name:', mirror), mirror + 80)
+	assert.match(mirrorStep, /if: inputs\.publish/)
+	assert.match(mirrorStep, /inputs\.channel == 'beta' && 'beta' \|\| 'latest'/)
+	assert.match(mirrorStep, /secrets\.GITHUB_TOKEN/)
+	assert.match(mirrorStep, /npm\.pkg\.github\.com\/:_authToken=/)
+	for (const file of ['release.yml', 'release-beta.yml']) assert.match(workflow(file), /packages:\s*write/)
+	for (const directory of ['node', 'node-cli']) {
+		const { repository } = JSON.parse(readFileSync(path.join(root, 'packages', directory, 'package.json'), 'utf8'))
+		assert.equal(repository?.url, 'git+https://github.com/mitojs/node.git')
+		assert.equal(repository.directory, `packages/${directory}`)
+	}
+})
+
 test('changesets-toolkit config and workspace privacy ensure only @mitojs/node and @mitojs/node-cli are publishable', () => {
 	const changesetConfig = JSON.parse(readFileSync(path.join(root, '.changeset/config.json'), 'utf8'))
 	assert.deepEqual(changesetConfig.changelog, ['changesets-toolkit/dist/changelog.js', {}])

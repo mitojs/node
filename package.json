@@ -29,7 +29,7 @@
 		"lint": "biome check .",
 		"format": "biome check --write .",
 		"check": "pnpm run lint && pnpm run typecheck && pnpm test && pnpm run build:ts && pnpm run build:rust:check",
-		"test:packaging": "node --test scripts/tests/release-binaries.test.mjs scripts/tests/fresh-build.test.mjs scripts/tests/inline-shared.test.mjs scripts/tests/ci-workflow.test.mjs scripts/benchmark-sdk.spec.cjs",
+		"test:packaging": "node --test scripts/tests/*.test.mjs scripts/benchmark-sdk.spec.cjs",
 		"test:package": "pnpm run build && pnpm run pack:local",
 		"pack:local": "node scripts/package-smoke.mjs"
 	},
